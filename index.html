@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Meccha Chameleon 3D Spaceship</title>
+  <!-- Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;600;800&family=Noto+Sans+KR:wght@400;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+  
+  <!-- Three.js, BufferGeometryUtils, and Socket.io CDN -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/utils/BufferGeometryUtils.js"></script>
+  <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+</head>
+<body>
+  <!-- 3D View Container -->
+  <div id="canvas-container"></div>
+
+  <!-- FPS Mouse Click Blocker (Only shown on Desktop, hidden on Mobile) -->
+  <div id="aim-blocker" class="aim-blocker-ui hidden">
+    <div class="aim-blocker-content">
+      <h2>화면 잠금 활성화</h2>
+      <p>마우스를 움직여 360도 둘러보고 조준하려면 화면을 클릭하세요.</p>
+      <p class="small-text">(ESC 키를 누르면 마우스가 해제됩니다)</p>
+    </div>
+  </div>
+
+  <!-- Central Crosshair (FPS crosshair) -->
+  <div id="crosshair" class="crosshair-ui hidden">+</div>
+
+  <!-- iPad / Mobile Virtual Controls -->
+  <div id="mobile-controls" class="mobile-controls-container hidden">
+    <!-- Left Side: Touch Joystick -->
+    <div id="joystick-base">
+      <div id="joystick-handle"></div>
+    </div>
+
+    <!-- Right Side: Action Buttons -->
+    <div class="action-btn-group">
+      <!-- Shoot Button (Hunter) -->
+      <button id="touch-shoot-btn" class="touch-action-btn shoot-btn hidden">LASER SHOOT</button>
+      <!-- Morph Button (Chameleon) (Kept in DOM to prevent JS crash, hidden via class) -->
+      <button id="touch-morph-btn" class="touch-action-btn morph-btn hidden">MORPH</button>
+      <!-- Stick Button (Chameleon) -->
+      <button id="touch-stick-btn" class="touch-action-btn stick-btn hidden">밀착고정</button>
+      <!-- Lie Down Button (Chameleon) -->
+      <button id="touch-lie-btn" class="touch-action-btn lie-btn hidden">눕기</button>
+      <!-- Crouch Button (All) -->
+      <button id="touch-crouch-btn" class="touch-action-btn crouch-btn hidden">웅크리기</button>
+      <!-- Climb Button (All) -->
+      <button id="touch-climb-btn" class="touch-action-btn climb-btn">비행/기어오르기</button>
+    </div>
+  </div>
+
+  <!-- HUD Interface Overlay -->
+  <div id="hud" class="hud-container">
+    <!-- Top Bar: Game status, Timer, Score -->
+    <div class="hud-top-bar">
+      <div class="game-logo">SPACESHIP <span class="neon-text-pink">CHAMELEON</span></div>
+      <div class="hud-stats">
+        <div class="stat-box">
+          <span id="timer-val" class="stat-value" style="font-size: 3.5rem; font-weight: 900; color: #ff3131; text-shadow: 0 0 15px rgba(255, 49, 49, 0.7); font-family: 'Outfit', sans-serif; position: absolute; top: 20px; left: 50%; transform: translateX(-50%);"></span>
+        </div>
+        <span id="my-role-val" style="display: none;"></span>
+      </div>
+    </div>
+
+    <!-- Bottom Left: Chat Box & Interactive Controls -->
+    <div class="hud-bottom-left">
+      
+      
+      <!-- Hunter Info HUD -->
+      <div id="hunter-hud" class="hunter-stats-box hidden" style="position: absolute; bottom: 30px; left: 50%; transform: translateX(-50%); z-index: 12; background: rgba(0, 0, 0, 0.65); backdrop-filter: blur(10px); padding: 12px 24px; border-radius: 12px; border: 1px solid var(--border-color); width: 280px; text-align: center; pointer-events: none; box-shadow: 0 0 20px rgba(0, 0, 0, 0.5);">
+        <div class="hp-label" style="font-size: 0.85rem; font-weight: 800; color: #fff; margin-bottom: 6px;">⚡ 빔 소총 과열도</div>
+        <div class="hp-bar-container" style="width: 100%; height: 12px; background: rgba(255, 255, 255, 0.1); border-radius: 6px; overflow: hidden; margin-bottom: 6px;">
+          <div id="hunter-hp-bar" class="hp-bar-fill" style="width: 100%; height: 100%; background: #ff3131; border-radius: 6px; box-shadow: 0 0 10px rgba(255, 49, 49, 0.8); transition: width 0.1s ease;"></div>
+        </div>
+        <span id="hunter-hp-val" class="hp-num" style="font-size: 0.85rem; font-weight: 800; color: #ff3131;">100/100</span>
+      </div>
+
+      <!-- Compact Text Chat box -->
+      <div class="chat-container" style="display: none;">
+        <div id="chat-messages-box" class="chat-messages"></div>
+        <form id="chat-form" class="chat-input-row" action="#">
+          <input type="text" id="chat-input" placeholder="채팅 메시지 전송..." autocomplete="off" />
+          <button type="submit" id="chat-send-btn" class="chat-send-btn">보내기</button>
+        </form>
+      </div>
+    </div>
+
+    <!-- Floating Toggle Button for Palette (Shown when palette is hidden) -->
+    <button id="camo-toggle-palette-btn" class="camo-toggle-palette-btn hidden">🎨 위장 설정</button>
+
+    <!-- Floating Lie Button (Right Side) -->
+    <button id="camo-lie-btn" class="camo-lie-btn-ui hidden">🛏️ 캐릭터 눕히기</button>
+
+    <!-- Color Palette Overlay (For Hiders Camouflage Selection) -->
+    <div id="camo-color-palette" class="color-palette-overlay hidden">
+      <button id="camo-close-btn" class="camo-close-btn-ui">×</button>
+      <div class="palette-title">색깔 선택</div>
+      <div class="picker-wheel-box">
+        <input type="color" id="camo-color-input" value="#ffffff" />
+      </div>
+      <button id="camo-brush-btn" class="camo-brush-btn-ui">🎨 브러쉬 모드 켜기</button>
+      <button id="camo-freecam-btn" class="camo-freecam-btn-ui">🎥 자유시점 카메라 켜기</button>
+      <span class="camo-info-text" style="font-size:0.75rem; color:#8e9bb0;">마우스로 별을 문지르면 색칠돼요!</span>
+    </div>
+
+    <!-- PC Chameleon Controller Panel (Shown on right side for desktop players) -->
+    <div id="pc-chameleon-panel" class="pc-camo-panel hidden">
+      <button id="pc-lie-btn" class="pc-camo-btn">🛏️ 캐릭터 눕히기</button>
+      <button id="pc-stick-btn" class="pc-camo-btn" style="margin-top: 8px;">⚓ 밀착고정</button>
+    </div>
+  </div>
+
+  <!-- Start Screen / Lobby Menu -->
+  <div id="start-screen" class="overlay-screen">
+
+    <div class="overlay-content" style="width: 95%; max-width: 1000px; padding: 24px; box-sizing: border-box; overflow-y: hidden;">
+      <h1 class="logo-text" style="margin-bottom: 15px;">SPACESHIP<br><span class="neon-text-pulse">CHAMELEON</span><br><span class="subtitle">TOUCH & FPS MULTIPLAYER</span></h1>
+      
+      <!-- 1단계: 방 선택 화면 (Room Select View) -->
+      <div id="room-select-view">
+        <!-- 왼쪽 컬럼 (이름, 방생성, 가이드) -->
+        <div style="flex: 1; display: flex; flex-direction: column; gap: 12px;">
+          <div class="card setup-card" style="margin: 0; padding: 12px 16px;">
+            <h3 style="margin-top:0;">플레이어 이름 설정</h3>
+            <div class="input-group" style="margin-bottom: 0;">
+              <label for="nickname-input">닉네임</label>
+              <input type="text" id="nickname-input" placeholder="닉네임 입력" value="Astronaut" maxlength="12" />
+            </div>
+          </div>
+
+          <div class="card setup-card" style="margin: 0; padding: 12px 16px;">
+            <h3 style="margin-top:0;">새로운 방 만들기</h3>
+            <div class="input-group" style="display: flex; gap: 8px; margin-bottom: 0;">
+              <input type="text" id="room-name-input" placeholder="방 제목 입력" maxlength="20" style="background:#11161b; color:#fff; border:1px solid #00f0ff; padding:8px; border-radius:8px; flex: 1; outline:none; font-family:'Outfit', sans-serif;" />
+              <button id="create-room-btn" class="neon-btn" style="padding: 8px 16px; margin-top: 0; width: auto; font-size: 0.9rem;">방 생성</button>
+            </div>
+          </div>
+
+          <div class="card instructions" style="margin: 0; padding: 12px 16px; font-size: 0.82rem; line-height: 1.4;">
+            <h3 style="margin-top:0; font-size:0.9rem;">조작 가이드</h3>
+            <ul style="padding-left: 16px; margin-bottom: 0;">
+              <li><strong>PC 조작</strong>: 마우스 클릭 시야 고정/회전 | WASD 이동 | E 키 변신 | 마우스 클릭 발사 | Q 키 밀착 고정</li>
+              <li><strong>iPad/태블릿 조작</strong>: 왼쪽 조이스틱 이동 | 오른쪽 화면 드래그 회전 | [MORPH] / [LASER SHOOT] 터치</li>
+            </ul>
+          </div>
+        </div>
+
+        <!-- 오른쪽 컬럼 (방 목록) -->
+        <div style="flex: 1.3; display: flex; flex-direction: column; gap: 12px;">
+          <div class="card lobby-players-card" style="margin: 0; background: rgba(0, 0, 0, 0.4); border: 1px solid #00f0ff; border-radius: 12px; padding: 16px; display: flex; flex-direction: column; height: 100%; min-height: 300px; box-sizing: border-box;">
+            <h3 style="margin-top:0; font-size:0.95rem; color:#00f0ff; margin-bottom: 12px;">참가 가능한 방 목록</h3>
+            <div id="room-list-container" style="display:grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap:12px; overflow-y: auto; padding-right: 4px; flex: 1; max-height: 250px;">
+              <!-- Dynamically populated room list -->
+              <div style="color: var(--text-secondary); text-align: center; padding: 20px; font-size: 0.85rem; grid-column: 1 / -1;">개설된 방이 없습니다. 새 방을 만들어보세요!</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 2단계: 방 대기실 화면 (Lobby View, 방 입장 시 활성화) -->
+      <div id="lobby-view" class="hidden">
+        <!-- 왼쪽 컬럼 (방 정보, 역할 선택) -->
+        <div style="flex: 1; display: flex; flex-direction: column; gap: 12px;">
+          <!-- Room Title Header -->
+          <div class="card" style="background: rgba(0, 240, 255, 0.1); border: 1px solid #00f0ff; border-radius: 12px; padding: 12px; text-align: center; margin: 0;">
+            <span style="color: var(--text-secondary); font-size: 0.8rem;">현재 입장한 방</span>
+            <h2 id="current-room-title" style="color: #fff; font-size: 1.4rem; margin: 4px 0 0 0; text-shadow: 0 0 10px rgba(0, 240, 255, 0.5);">방 대기실</h2>
+          </div>
+
+          <div class="card setup-card" style="margin: 0; padding: 12px 16px;">
+            <h3 style="margin-top:0;">역할 선택 및 게임 설정</h3>
+            <div class="input-group">
+              <label>시작 역할 선택</label>
+              <div class="role-selector-btns">
+                <button id="role-hider-btn" class="role-btn active-hider">카멜레온 (Hider)</button>
+                <button id="role-hunter-btn" class="role-btn">술래 (Hunter)</button>
+              </div>
+            </div>
+
+            <div class="input-group" style="margin-top: 10px; margin-bottom: 0;">
+              <label for="game-duration-select">게임 시간 설정</label>
+              <select id="game-duration-select" style="background:#11161b; color:#fff; border:1px solid #00f0ff; padding:8px; border-radius:8px; width:100%; outline:none; font-family:'Outfit', sans-serif;">
+                <option value="60">60초 (1분)</option>
+                <option value="120" selected>120초 (2분)</option>
+                <option value="180">180초 (3분)</option>
+                <option value="240">240초 (4분)</option>
+                <option value="300">300초 (5분)</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <!-- 오른쪽 컬럼 (대기방 플레이어 목록) -->
+        <div style="flex: 1; display: flex; flex-direction: column; gap: 12px;">
+          <div class="card lobby-players-card" style="margin: 0; background: rgba(0, 0, 0, 0.4); border: 1px solid #00f0ff; border-radius: 12px; padding: 16px; display: flex; flex-direction: column; height: 100%; min-height: 200px; box-sizing: border-box;">
+            <h3 style="margin-top:0; font-size:0.9rem; color:#00f0ff; margin-bottom: 10px;">대기방 플레이어 목록</h3>
+            <div id="lobby-player-list" style="display:flex; flex-direction:column; gap:6px; overflow-y: auto; flex: 1; max-height: 160px;">
+              <!-- Dynamically populated -->
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 하단 공통 컨트롤 영역 -->
+      <div class="lobby-controls" style="display:flex; flex-direction:row; gap:12px; justify-content:center; align-items:center; width:100%; margin-top: 16px;">
+        <button id="ready-btn" class="neon-btn hidden" style="background:#00e676; border-color:#69f0ae; color:#000; margin-top:0; width: 140px;">준비 완료</button>
+        <button id="start-game-btn" class="neon-btn btn-danger hidden" style="margin-top:0; width: 180px;">라운드 시작</button>
+        <button id="leave-room-btn" class="neon-btn hidden" style="background:#455a64; border-color:#546e7a; color:#fff; margin-top:0; width: 140px;">방 나가기</button>
+        <div id="lobby-status" class="lobby-status-text" style="margin-left: 10px;">접속 대기 중...</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Game Over Screen -->
+  <div id="gameover-screen" class="overlay-screen hidden">
+    <div class="overlay-content">
+      <h1 id="gameover-title" class="logo-text">MISSION OVER</h1>
+      <p id="gameover-reason" class="fail-reason">우주선에서의 작전이 끝났습니다.</p>
+      
+      <button id="lobby-btn" class="neon-btn">대기실로 돌아가기</button>
+    </div>
+  </div>
+
+  <!-- Brush Circle Overlay Indicator -->
+  <div id="brush-circle" class="brush-circle-indicator hidden"></div>
+
+  <script src="game.js"></script>
+</body>
+</html>
