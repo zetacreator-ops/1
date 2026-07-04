@@ -109,7 +109,7 @@ const joystickBase = document.getElementById('joystick-base');
 const joystickHandle = document.getElementById('joystick-handle');
 const touchShootBtn = document.getElementById('touch-shoot-btn');
 const touchMorphBtn = document.getElementById('touch-morph-btn');
-const touchStickBtn = document.getElementById('touch-stick-btn');
+const touchStickBtn = null;
 const touchCrouchBtn = document.getElementById('touch-crouch-btn');
 const touchClimbBtn = document.getElementById('touch-climb-btn');
 const touchLieBtn = document.getElementById('touch-lie-btn');
@@ -2566,12 +2566,6 @@ function setupTouchControls() {
     morphToTarget();
   });
 
-  // Stick Button (Chameleon only)
-  touchStickBtn.addEventListener('touchstart', (e) => {
-    e.preventDefault();
-    toggleStickToNearest();
-  });
-
   // Lie Down Button (Chameleon only)
   const touchLieBtn = document.getElementById('touch-lie-btn');
   if (touchLieBtn) {
@@ -2915,8 +2909,8 @@ function update(dt) {
       
       if (playerMinY < boxMaxY && playerMaxY > boxMinY) {
         if (playerMinY < boxMaxY - 0.08) {
-          // Prevent penetration by clamping player position strictly to the cylinder edge!
-          if (distXZ < cRadius) {
+          // Zero-gap cylinder snap: if inside or very close (within 0.05m), snap flush to cRadius!
+          if (distXZ < cRadius + 0.05) {
             const angle = Math.atan2(dz, dx);
             localPlayer.position.x = c.x + Math.cos(angle) * cRadius;
             localPlayer.position.z = c.z + Math.sin(angle) * cRadius;
@@ -2931,8 +2925,8 @@ function update(dt) {
       const dx = localPlayer.position.x - c.x;
       const dz = localPlayer.position.z - c.z;
       
-      // Execute check when player is in close proximity of the box
-      if (Math.abs(dx) < halfX + 0.35 && Math.abs(dz) < halfZ + 0.35) {
+      // Execute check when player is in close proximity of the box (within 0.05m margin)
+      if (Math.abs(dx) < halfX + 0.05 && Math.abs(dz) < halfZ + 0.05) {
         const playerMinY = localPlayer.position.y;
         const playerMaxY = localPlayer.position.y + 1.4;
         const boxMinY = c.y - halfY;
@@ -2940,15 +2934,13 @@ function update(dt) {
         
         if (playerMinY < boxMaxY && playerMaxY > boxMinY) {
           if (playerMinY < boxMaxY - 0.08) {
-            // Absolute zero-gap border clamp: if player center penetrates the box border, snap it back to edge!
-            if (Math.abs(dx) < halfX && Math.abs(dz) < halfZ) {
-              const overlapX = halfX - Math.abs(dx);
-              const overlapZ = halfZ - Math.abs(dz);
-              if (overlapX < overlapZ) {
-                localPlayer.position.x = c.x + (dx > 0 ? 1 : -1) * halfX;
-              } else {
-                localPlayer.position.z = c.z + (dz > 0 ? 1 : -1) * halfZ;
-              }
+            // Absolute zero-gap snap clamp: snap localPlayer position strictly flush to the box surface!
+            const overlapX = (halfX + 0.05) - Math.abs(dx);
+            const overlapZ = (halfZ + 0.05) - Math.abs(dz);
+            if (overlapX < overlapZ) {
+              localPlayer.position.x = c.x + (dx > 0 ? 1 : -1) * halfX;
+            } else {
+              localPlayer.position.z = c.z + (dz > 0 ? 1 : -1) * halfZ;
             }
           }
         }
@@ -3612,7 +3604,6 @@ function toggleStickToNearest() {
 document.addEventListener('DOMContentLoaded', () => {
   const camoLieBtn = document.getElementById('camo-lie-btn');
   const pcLieBtn = document.getElementById('pc-lie-btn');
-  const pcStickBtn = document.getElementById('pc-stick-btn');
   
   if (pcLieBtn && camoLieBtn) {
     pcLieBtn.addEventListener('click', (e) => {
@@ -3630,14 +3621,6 @@ document.addEventListener('DOMContentLoaded', () => {
           pcLieBtn.textContent = '🛏️ 캐릭터 눕히기';
         }
       }, 50);
-    });
-  }
-  
-  if (pcStickBtn) {
-    pcStickBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      e.preventDefault();
-      toggleStickToNearest();
     });
   }
 });

@@ -39,48 +39,37 @@ function broadcastRoomList() {
 
 // Generate spaceship-themed props
 function generateProps() {
-  const props = [];
-  const GRID_SIZE = 18; // Expanded spaceship grid
-  const TILE_SIZE = 4;
-  const PROP_TYPES = [
-    'emergency_station',
-    'ceiling_crane',
-    'oxygen_tank',
-    'vent_fan',
-    'captain_chair',
-    'vending_machine',
-    'tool_cart',
-    'hazmat_barrel',
-    'server_rack',
-    'hydroponic_pod',
-    'warning_light'
-  ];
-  
-  const PALETTE = [
-    '#00f0ff', // Neon Cyan
-    '#ff5500', // Plasma Orange
-    '#7c4dff', // Hyper Purple
-    '#39ff14', // Acid Green
-    '#00e676', // Emerald Glow
-    '#eceff1'  // Steel White
-  ];
-
-  // Spawn around 70 rich sci-fi props (reduced clutter, higher quality)
-  const propCount = 72;
-  for (let i = 0; i < propCount; i++) {
-    // Avoid central reactor spawn area (radius 8) and room partition boundaries
-    let px = 0;
-    let pz = 0;
-    while (Math.abs(px) < 9 && Math.abs(pz) < 9) {
-      px = (Math.random() - 0.5) * (GRID_SIZE * TILE_SIZE - 12);
-      pz = (Math.random() - 0.5) * (GRID_SIZE * TILE_SIZE - 12);
-    }
-
-    const rawType = PROP_TYPES[Math.floor(Math.random() * PROP_TYPES.length)];
-    const color = PALETTE[Math.floor(Math.random() * PALETTE.length)];
+  const staticProps = [
+    // 1. Corridor & Lobby Lights
+    { name: 'warning_light', x: -4.5, z: -4.5, color: '#00f0ff', rotationY: 0 },
+    { name: 'warning_light', x: 4.5, z: 4.5, color: '#ff5500', rotationY: 0 },
+    { name: 'warning_light', x: -4.5, z: 4.5, color: '#39ff14', rotationY: 0 },
+    { name: 'warning_light', x: 4.5, z: -4.5, color: '#7c4dff', rotationY: 0 },
     
-    let type = 'box';
+    // 2. Central Corridor Props
+    { name: 'vending_machine', x: -12.0, z: 0.0, color: '#eceff1', rotationY: 0 },
+    { name: 'server_rack', x: 12.0, z: 0.0, color: '#7c4dff', rotationY: 0 },
+    { name: 'tool_cart', x: 0.0, z: 12.0, color: '#ff5500', rotationY: Math.PI / 2 },
+    
+    // 3. NW Room (Lab) - Fixed Props
+    { name: 'oxygen_tank', x: -24.0, z: -22.0, color: '#00f0ff', rotationY: 0 },
+    { name: 'hydroponic_pod', x: -20.0, z: -25.0, color: '#39ff14', rotationY: 0 },
+    { name: 'hazmat_barrel', x: -27.0, z: -27.0, color: '#ff5500', rotationY: 0 },
+    
+    // 4. NE Room (Research) - Fixed Props
+    { name: 'server_rack', x: 24.0, z: -28.0, color: '#7c4dff', rotationY: 0 },
+    
+    // 5. SE Room (Lounge) - Fixed Props
+    { name: 'tool_cart', x: 28.0, z: 28.0, color: '#eceff1', rotationY: Math.PI },
+    
+    // 6. SW Room (Quarters) - Fixed Props
+    { name: 'oxygen_tank', x: -28.0, z: 28.0, color: '#ff5500', rotationY: 0 }
+  ];
+
+  const props = [];
+  staticProps.forEach((p, i) => {
     let sx = 1.0, sy = 1.2, sz = 1.0;
+    const rawType = p.name;
 
     if (rawType === 'emergency_station') {
       sx = 0.6; sz = 0.35; sy = 1.0;
@@ -108,18 +97,19 @@ function generateProps() {
 
     props.push({
       id: 'prop_' + i,
-      name: rawType, 
-      type: type,
-      color: color,
-      x: px,
-      y: sy / 2, 
-      z: pz,
+      name: rawType,
+      type: 'box',
+      color: p.color,
+      x: p.x,
+      y: sy / 2,
+      z: p.z,
       sx: sx,
       sy: sy,
       sz: sz,
-      rotationY: Math.random() * Math.PI * 2
+      rotationY: p.rotationY
     });
-  }
+  });
+
   return props;
 }
 
