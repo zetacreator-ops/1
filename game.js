@@ -2955,15 +2955,15 @@ function update(dt) {
     });
   }
 
-  // 6. Central Reactor Core boundary collision (cylindrical snap with dynamic pRadius to prevent pushback gap!)
+  // 6. Central Reactor Core boundary collision (cylindrical snap clamp for absolute zero-gap!)
   if (!isLockedInPlace) {
     const distToCore = Math.sqrt(localPlayer.position.x * localPlayer.position.x + localPlayer.position.z * localPlayer.position.z);
-    const pRadius = myRole === 'CHAMELEON' ? (isLyingDown ? 0.35 : getMorphSize(myCurrentMorph.type).radius) : 0.42;
-    const minCoreDist = 1.6 + pRadius;
-    if (distToCore < minCoreDist) {
+    const reactorRadius = 1.6; // Core cylinder radius
+    // When within 0.05m outer margin, snap player position strictly flush to reactor surface!
+    if (distToCore < reactorRadius + 0.05) {
       const angle = Math.atan2(localPlayer.position.z, localPlayer.position.x);
-      localPlayer.position.x = Math.cos(angle) * minCoreDist;
-      localPlayer.position.z = Math.sin(angle) * minCoreDist;
+      localPlayer.position.x = Math.cos(angle) * reactorRadius;
+      localPlayer.position.z = Math.sin(angle) * reactorRadius;
     }
   }
 

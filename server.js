@@ -74,15 +74,15 @@ function generateProps() {
     { name: 'tool_cart', x: 28.0, z: 28.0, color: '#eceff1', rotationY: Math.PI },
     { name: 'tool_cart', x: 24.0, z: 28.0, color: '#ff5500', rotationY: Math.PI },
     { name: 'hydroponic_pod', x: 20.0, z: 25.0, color: '#39ff14', rotationY: 0 },
-    { name: 'oxygen_tank', x: 26.0, z: 22.0, color: '#00f0ff', rotationY: 0 },
+    { name: 'oxygen_tank', x: 26.0, z: 26.0, color: '#00f0ff', rotationY: 0 },
     { name: 'warning_light', x: 32.0, z: 32.0, color: '#ff3131', rotationY: 0 },
     
     // 5. SW Room (South-West Crew Quarters: x: -34 to -18, z: 18 to 34)
     { name: 'oxygen_tank', x: -28.0, z: 28.0, color: '#ff5500', rotationY: 0 },
     { name: 'oxygen_tank', x: -24.0, z: 28.0, color: '#00f0ff', rotationY: 0 },
     { name: 'tool_cart', x: -20.0, z: 24.0, color: '#eceff1', rotationY: 0 },
-    { name: 'hazmat_barrel', x: -26.0, z: 22.0, color: '#ff5500', rotationY: 0 },
-    { name: 'vent_fan', x: -30.0, z: 20.0, color: '#eceff1', rotationY: Math.PI / 4 },
+    { name: 'hazmat_barrel', x: -26.0, z: 26.0, color: '#ff5500', rotationY: 0 },
+    { name: 'vent_fan', x: -30.0, z: 26.0, color: '#eceff1', rotationY: Math.PI / 4 },
     { name: 'warning_light', x: -32.0, z: 32.0, color: '#00f0ff', rotationY: 0 },
     { name: 'emergency_station', x: -19.0, z: 32.0, color: '#39ff14', rotationY: Math.PI / 2 }
   ];
