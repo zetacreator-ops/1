@@ -40,30 +40,51 @@ function broadcastRoomList() {
 // Generate spaceship-themed props
 function generateProps() {
   const staticProps = [
-    // 1. Corridor & Lobby Lights
-    { name: 'warning_light', x: -4.5, z: -4.5, color: '#00f0ff', rotationY: 0 },
-    { name: 'warning_light', x: 4.5, z: 4.5, color: '#ff5500', rotationY: 0 },
-    { name: 'warning_light', x: -4.5, z: 4.5, color: '#39ff14', rotationY: 0 },
-    { name: 'warning_light', x: 4.5, z: -4.5, color: '#7c4dff', rotationY: 0 },
-    
-    // 2. Central Corridor Props
-    { name: 'vending_machine', x: -12.0, z: 0.0, color: '#eceff1', rotationY: 0 },
-    { name: 'server_rack', x: 12.0, z: 0.0, color: '#7c4dff', rotationY: 0 },
+    // 1. Central Lobby & Reactor Ring Corridor Props (x: -15 to 15, z: -15 to 15)
+    { name: 'warning_light', x: -5.0, z: -5.0, color: '#00f0ff', rotationY: 0 },
+    { name: 'warning_light', x: 5.0, z: 5.0, color: '#ff5500', rotationY: 0 },
+    { name: 'warning_light', x: -5.0, z: 5.0, color: '#39ff14', rotationY: 0 },
+    { name: 'warning_light', x: 5.0, z: -5.0, color: '#7c4dff', rotationY: 0 },
+    { name: 'vending_machine', x: -12.0, z: -2.0, color: '#eceff1', rotationY: 0 },
+    { name: 'vending_machine', x: -12.0, z: 2.0, color: '#ff5500', rotationY: 0 },
+    { name: 'server_rack', x: 12.0, z: -2.0, color: '#7c4dff', rotationY: 0 },
+    { name: 'server_rack', x: 12.0, z: 2.0, color: '#00f0ff', rotationY: 0 },
     { name: 'tool_cart', x: 0.0, z: 12.0, color: '#ff5500', rotationY: Math.PI / 2 },
+    { name: 'tool_cart', x: 0.0, z: -12.0, color: '#39ff14', rotationY: -Math.PI / 2 },
+    { name: 'hazmat_barrel', x: -9.0, z: -9.0, color: '#ff5500', rotationY: 0 },
+    { name: 'hazmat_barrel', x: 9.0, z: 9.0, color: '#ff5500', rotationY: 0 },
     
-    // 3. NW Room (Lab) - Fixed Props
-    { name: 'oxygen_tank', x: -24.0, z: -22.0, color: '#00f0ff', rotationY: 0 },
-    { name: 'hydroponic_pod', x: -20.0, z: -25.0, color: '#39ff14', rotationY: 0 },
-    { name: 'hazmat_barrel', x: -27.0, z: -27.0, color: '#ff5500', rotationY: 0 },
+    // 2. NW Room (North-West Engine/Lab Area: x: -34 to -18, z: -34 to -18)
+    { name: 'oxygen_tank', x: -24.0, z: -20.0, color: '#00f0ff', rotationY: 0 },
+    { name: 'oxygen_tank', x: -24.0, z: -28.0, color: '#00f0ff', rotationY: 0 },
+    { name: 'hydroponic_pod', x: -20.0, z: -24.0, color: '#39ff14', rotationY: 0 },
+    { name: 'hydroponic_pod', x: -28.0, z: -24.0, color: '#39ff14', rotationY: 0 },
+    { name: 'hazmat_barrel', x: -26.0, z: -26.0, color: '#ff5500', rotationY: 0 },
+    { name: 'emergency_station', x: -32.0, z: -20.0, color: '#ff5500', rotationY: Math.PI / 2 },
+    { name: 'emergency_station', x: -19.0, z: -32.0, color: '#00f0ff', rotationY: -Math.PI / 2 },
     
-    // 4. NE Room (Research) - Fixed Props
+    // 3. NE Room (North-East Research Lab: x: 18 to 34, z: -34 to -18)
     { name: 'server_rack', x: 24.0, z: -28.0, color: '#7c4dff', rotationY: 0 },
+    { name: 'server_rack', x: 28.0, z: -28.0, color: '#00f0ff', rotationY: 0 },
+    { name: 'vent_fan', x: 20.0, z: -20.0, color: '#eceff1', rotationY: 0 },
+    { name: 'hazmat_barrel', x: 26.0, z: -22.0, color: '#ff5500', rotationY: 0 },
+    { name: 'emergency_station', x: 32.0, z: -25.0, color: '#ff5500', rotationY: -Math.PI / 2 },
     
-    // 5. SE Room (Lounge) - Fixed Props
+    // 4. SE Room (South-East Lounge Rest Area: x: 18 to 34, z: 18 to 34)
     { name: 'tool_cart', x: 28.0, z: 28.0, color: '#eceff1', rotationY: Math.PI },
+    { name: 'tool_cart', x: 24.0, z: 28.0, color: '#ff5500', rotationY: Math.PI },
+    { name: 'hydroponic_pod', x: 20.0, z: 25.0, color: '#39ff14', rotationY: 0 },
+    { name: 'oxygen_tank', x: 26.0, z: 22.0, color: '#00f0ff', rotationY: 0 },
+    { name: 'warning_light', x: 32.0, z: 32.0, color: '#ff3131', rotationY: 0 },
     
-    // 6. SW Room (Quarters) - Fixed Props
-    { name: 'oxygen_tank', x: -28.0, z: 28.0, color: '#ff5500', rotationY: 0 }
+    // 5. SW Room (South-West Crew Quarters: x: -34 to -18, z: 18 to 34)
+    { name: 'oxygen_tank', x: -28.0, z: 28.0, color: '#ff5500', rotationY: 0 },
+    { name: 'oxygen_tank', x: -24.0, z: 28.0, color: '#00f0ff', rotationY: 0 },
+    { name: 'tool_cart', x: -20.0, z: 24.0, color: '#eceff1', rotationY: 0 },
+    { name: 'hazmat_barrel', x: -26.0, z: 22.0, color: '#ff5500', rotationY: 0 },
+    { name: 'vent_fan', x: -30.0, z: 20.0, color: '#eceff1', rotationY: Math.PI / 4 },
+    { name: 'warning_light', x: -32.0, z: 32.0, color: '#00f0ff', rotationY: 0 },
+    { name: 'emergency_station', x: -19.0, z: 32.0, color: '#39ff14', rotationY: Math.PI / 2 }
   ];
 
   const props = [];
