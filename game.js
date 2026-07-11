@@ -4168,7 +4168,7 @@ function setupTouchControls() {
   }, { passive: true });
 
   canvasContainer.addEventListener('touchmove', (e) => {
-    if (!isTouchDragging || !localPlayer || isDead || isGameFrozen) return;
+    if (!isTouchDragging || !localPlayer || isDead || isGameFrozen || isBrushActive || isFreeCam) return;
     const touch = e.touches[0];
 
     const dx = touch.clientX - lastTouchPos.x;
@@ -4463,6 +4463,12 @@ function fixedUpdate(fixedDt) {
     if (keysPressed['KeyS'] || keysPressed['ArrowDown']) camera.translateZ(camSpeed * fixedDt);
     if (keysPressed['KeyA'] || keysPressed['ArrowLeft']) camera.translateX(-camSpeed * fixedDt);
     if (keysPressed['KeyD'] || keysPressed['ArrowRight']) camera.translateX(camSpeed * fixedDt);
+
+    // Mobile/iPad Joystick controls (Request 1!)
+    if (isJoyActive && (moveX !== 0 || moveZ !== 0)) {
+      camera.translateX(moveX * camSpeed * fixedDt);
+      camera.translateZ(-moveZ * camSpeed * fixedDt);
+    }
 
     // Clamp spec camera inside spaceship outer boundaries
     const worldCam = new THREE.Vector3();
