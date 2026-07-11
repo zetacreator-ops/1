@@ -742,19 +742,19 @@ function rebuildColliders() {
         });
         collidersList.push({
           x: worldX,
-          y: 0.8,
+          y: 0.69,
           z: worldZ,
           sx: wsx * 0.66,
-          sy: 0.69,
+          sy: 0.46,
           sz: wsz * 0.66,
           shape: 'box'
         });
         collidersList.push({
           x: worldX,
-          y: 1.5,
+          y: 1.15,
           z: worldZ,
           sx: wsx * 0.33,
-          sy: 0.69,
+          sy: 0.46,
           sz: wsz * 0.33,
           shape: 'box'
         });
@@ -766,9 +766,11 @@ function rebuildColliders() {
     if (prop.name === 'oxygen_tank' || prop.name === 'hazmat_barrel' || prop.name === 'warning_light' || prop.name === 'hydroponic_pod') {
       shape = 'cylinder';
     }
-    const wsx = prop.sx * 1.4;
+    // 90도 단위 회전(rotationY)이 들어간 경우 AABB 박스 충돌체의 sx, sz 넓이를 비주얼에 맞추어 스위칭!
+    const is90Rotated = (prop.rotationY && (Math.abs(prop.rotationY - Math.PI/2) < 0.1 || Math.abs(prop.rotationY + Math.PI/2) < 0.1));
+    const wsx = (is90Rotated ? prop.sz : prop.sx) * 1.4;
     const wsy = prop.sy * 1.15;
-    const wsz = prop.sz * 1.4;
+    const wsz = (is90Rotated ? prop.sx : prop.sz) * 1.4;
     
     collidersList.push({
       x: prop.x,
@@ -941,6 +943,56 @@ function init() {
   window.addEventListener('mousemove', onCanvasMouseMove);
   window.addEventListener('mouseup', onCanvasMouseUp);
   
+  // iPad/Mobile Touch drawing & eyedropper support (Request 1 & 2!)
+  canvasContainer.addEventListener('touchstart', (e) => {
+    if (e.touches.length > 0) {
+      const touch = e.touches[0];
+      const syntheticEvent = {
+        clientX: touch.clientX,
+        clientY: touch.clientY,
+        target: touch.target,
+        preventDefault: () => e.preventDefault()
+      };
+      if (isBrushActive || isEyedropperActive) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+      onCanvasMouseDown(syntheticEvent);
+    }
+  }, { passive: false });
+
+  window.addEventListener('touchmove', (e) => {
+    if (e.touches.length > 0) {
+      const touch = e.touches[0];
+      const syntheticEvent = {
+        clientX: touch.clientX,
+        clientY: touch.clientY,
+        target: touch.target,
+        preventDefault: () => e.preventDefault()
+      };
+      if (isBrushActive || isEyedropperActive) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+      onCanvasMouseMove(syntheticEvent);
+    }
+  }, { passive: false });
+
+  window.addEventListener('touchend', (e) => {
+    const touch = e.changedTouches ? e.changedTouches[0] : null;
+    const syntheticEvent = {
+      clientX: touch ? touch.clientX : 0,
+      clientY: touch ? touch.clientY : 0,
+      target: e.target,
+      preventDefault: () => e.preventDefault()
+    };
+    if (isBrushActive || isEyedropperActive) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+    onCanvasMouseUp(syntheticEvent);
+  }, { passive: false });
+  
   // Hunter FPS events
   canvasContainer.addEventListener('click', requestPointerLock);
   document.addEventListener('pointerlockchange', onPointerLockChange);
@@ -1055,7 +1107,7 @@ function createSpaceshipEnvironment() {
   // 1. Pastel Mint Floor (Base spaceship floor with bright pastel tone)
   const floorGeo = new THREE.BoxGeometry(GRID_SIZE * TILE_SIZE, 0.5, GRID_SIZE * TILE_SIZE);
   const floorMat = new THREE.MeshBasicMaterial({
-    color: 0x7e57c2 // Deep Lavender (BasicMaterial to prevent washout)
+    color: 0x311b92 // Dark Midnight Lavender (BasicMaterial to prevent washout)
   });
   const floor = new THREE.Mesh(floorGeo, floorMat);
   floor.position.y = -0.25;
@@ -1082,7 +1134,7 @@ function createSpaceshipEnvironment() {
   // Ceilings (Deep Lavender StandardMaterial)
   const ceilGeo = new THREE.BoxGeometry(GRID_SIZE * TILE_SIZE, 0.5, GRID_SIZE * TILE_SIZE);
   const ceilMat = new THREE.MeshStandardMaterial({
-    color: 0x7e57c2,
+    color: 0x311b92,
     roughness: 0.8,
     metalness: 0.02
   });
@@ -1092,7 +1144,7 @@ function createSpaceshipEnvironment() {
   scene.add(ceiling);
 
   // 2. Structural Girders / H-Beams with Bolt Highlights
-  const beamMat = new THREE.MeshStandardMaterial({ color: 0x4527a0, metalness: 0.2, roughness: 0.5 });
+  const beamMat = new THREE.MeshStandardMaterial({ color: 0x1a0f3d, metalness: 0.2, roughness: 0.5 });
   
   for (let z = -MAP_BOUNDS + 8; z < MAP_BOUNDS; z += 8) {
     const beam = new THREE.Mesh(new THREE.BoxGeometry(GRID_SIZE * TILE_SIZE, 0.35, 0.35), beamMat);
@@ -1126,7 +1178,7 @@ function createSpaceshipEnvironment() {
   // 3. Metallic Wall Panels with Procedural Bolts
   const wallGeoN = new THREE.BoxGeometry(GRID_SIZE * TILE_SIZE + 1, 8, 1);
   const wallMat = new THREE.MeshStandardMaterial({
-    color: 0x7e57c2, // Deep Lavender (Same as Ceiling)
+    color: 0x311b92, // Dark Midnight Lavender (Same as Ceiling)
     metalness: 0.05,
     roughness: 0.9
   });
@@ -2131,19 +2183,19 @@ function buildProps(propsData) {
       const t1Geo = new THREE.BoxGeometry(prop.sx, 0.4, prop.sz);
       const t1Mat = new THREE.MeshStandardMaterial({ map: getPatternedTexture(prop.color, idx), roughness: 0.4 });
       const t1Mesh = new THREE.Mesh(t1Geo, t1Mat);
-      t1Mesh.position.y = 0.2 - prop.sy / 2;
+      t1Mesh.position.y = 0.2; // Top level at 0.4m
       propGroup.add(t1Mesh);
 
-      const t2Geo = new THREE.BoxGeometry(prop.sx * 0.66, 0.6, prop.sz * 0.66);
+      const t2Geo = new THREE.BoxGeometry(prop.sx * 0.66, 0.4, prop.sz * 0.66);
       const t2Mat = new THREE.MeshStandardMaterial({ color: tierColors[1], roughness: 0.4 });
       const t2Mesh = new THREE.Mesh(t2Geo, t2Mat);
-      t2Mesh.position.y = 0.7 - prop.sy / 2;
+      t2Mesh.position.y = 0.6; // Top level at 0.8m
       propGroup.add(t2Mesh);
 
-      const t3Geo = new THREE.BoxGeometry(prop.sx * 0.33, 0.6, prop.sz * 0.33);
+      const t3Geo = new THREE.BoxGeometry(prop.sx * 0.33, 0.4, prop.sz * 0.33);
       const t3Mat = new THREE.MeshStandardMaterial({ color: tierColors[2], roughness: 0.4 });
       const t3Mesh = new THREE.Mesh(t3Geo, t3Mat);
-      t3Mesh.position.y = 1.3 - prop.sy / 2;
+      t3Mesh.position.y = 1.0; // Top level at 1.2m
       propGroup.add(t3Mesh);
 
     }
@@ -2153,10 +2205,15 @@ function buildProps(propsData) {
     propGroup.rotation.y = prop.rotationY;
 
     // Auto-align the bottom of the prop group flush with the floor (y = 0)
-    propGroup.updateMatrixWorld(true);
-    const bbox = new THREE.Box3().setFromObject(propGroup);
-    propGroup.position.y = -bbox.min.y;
-    propGroup.updateMatrixWorld(true);
+    if (prop.name !== 'multi_tier_platform') {
+      propGroup.updateMatrixWorld(true);
+      const bbox = new THREE.Box3().setFromObject(propGroup);
+      propGroup.position.y = -bbox.min.y;
+      propGroup.updateMatrixWorld(true);
+    } else {
+      propGroup.position.y = 0;
+      propGroup.updateMatrixWorld(true);
+    }
 
     // Perform bounding box intersection check with doors to prevent blocking them
     const propBox = new THREE.Box3().setFromObject(propGroup);
@@ -2990,6 +3047,7 @@ function setupSockets() {
     // Turn off brush mode if active on round start
     if (isBrushActive) {
       isBrushActive = false;
+      if (controls) controls.enabled = true;
       const brushBtn = document.getElementById('camo-brush-btn');
       if (brushBtn) {
         brushBtn.textContent = '🎨 브러쉬 모드 켜기';
@@ -3182,6 +3240,7 @@ function setupSockets() {
 
     if (isBrushActive) {
       isBrushActive = false;
+      if (controls) controls.enabled = true;
       const brushBtn = document.getElementById('camo-brush-btn');
       if (brushBtn) {
         brushBtn.textContent = '🎨 브러쉬 모드 켜기';
@@ -3443,7 +3502,7 @@ function onCanvasMouseDown(e) {
   startClickPos = { x: e.clientX, y: e.clientY };
   lastMousePos = { x: e.clientX, y: e.clientY };
 
-  // Eyedropper floor color picking handler
+  // Eyedropper floor and props color picking handler
   if (isEyedropperActive && myRole === 'CHAMELEON') {
     const mouse = new THREE.Vector2();
     const rect = renderer.domElement.getBoundingClientRect();
@@ -3453,21 +3512,62 @@ function onCanvasMouseDown(e) {
     const raycaster = new THREE.Raycaster();
     raycaster.setFromCamera(mouse, camera);
     
-    const floorMesh = scene.getObjectByName('floor_mesh');
-    if (floorMesh) {
-      const intersects = raycaster.intersectObject(floorMesh);
-      if (intersects.length > 0) {
-        const hit = intersects[0];
-        
-        // Find closest flower in the seamless pattern
-        const closestFlower = findClosestFlower(hit.point.x, hit.point.z);
-        applyColorMorph(closestFlower.color);
-        
-        // Turn off eyedropper
-        toggleEyedropper(false);
-        isMouseDown = false;
-        return;
+    // Intersect all meshes in scene to allow picking color from props
+    const intersects = raycaster.intersectObjects(scene.children, true);
+    let pickedColor = null;
+    
+    for (const hit of intersects) {
+      // Skip self player mesh to prevent picking own colors
+      let pObj = hit.object;
+      let isSelf = false;
+      while (pObj) {
+        if (pObj.name === 'my_player_group' || pObj.name === 'player_model') {
+          isSelf = true;
+          break;
+        }
+        pObj = pObj.parent;
       }
+      if (isSelf) continue;
+      
+      // 1) Circular rug overlay
+      if (hit.object.name === 'chameleon_zone_garden') {
+        const closestFlower = findClosestFlower(hit.point.x, hit.point.z);
+        pickedColor = closestFlower.color;
+        break;
+      }
+      
+      // 2) Floor mesh
+      if (hit.object.name === 'floor_mesh') {
+        pickedColor = '#311b92'; // Current dark lavender floor color
+        break;
+      }
+      
+      // 3) Standard Props (Mesh color picking)
+      if (hit.object.isMesh && hit.object.material) {
+        const mat = Array.isArray(hit.object.material) ? hit.object.material[0] : hit.object.material;
+        if (mat && mat.color) {
+          pickedColor = '#' + mat.color.getHexString();
+          break;
+        }
+      }
+    }
+    
+    if (pickedColor) {
+      // Apply color morph to Chameleon
+      applyColorMorph(pickedColor);
+      
+      // Apply picked color to the Paintbrush input (Request 2!)
+      const colorInput = document.getElementById('camo-color-input');
+      if (colorInput) {
+        colorInput.value = pickedColor;
+        colorInput.dispatchEvent(new Event('input'));
+        colorInput.dispatchEvent(new Event('change'));
+      }
+      
+      // Turn off eyedropper
+      toggleEyedropper(false);
+      isMouseDown = false;
+      return;
     }
   }
 
@@ -4409,6 +4509,16 @@ function fixedUpdate(fixedDt) {
     moveZ = 0;
   }
 
+  if (isBrushActive && myRole === 'CHAMELEON') {
+    moveX = 0;
+    moveZ = 0;
+    velocityY = 0;
+    isJoyActive = false;
+    isClimbing = false;
+    isDescending = false;
+    return;
+  }
+
   // 1. Calculate floor/ceiling Y bounds using vertical Raycasts against collidableObjects (AABB proxy meshes)
   let groundY = 0;
   let ceilY = 8.0;
@@ -4882,7 +4992,7 @@ function createWallLightStrips() {
 
   // Dark grey matte material for the cove / skirting trim structures
   const trimMat = new THREE.MeshStandardMaterial({
-    color: 0x5e35b1, // Deep Purple Skirting board
+    color: 0x211050, // Dark Purple Skirting board
     roughness: 0.7,
     metalness: 0.2
   });
@@ -5241,10 +5351,12 @@ document.addEventListener('DOMContentLoaded', () => {
         brushBtn.textContent = '🎨 브러쉬 모드 켜짐 (ON)';
         brushBtn.classList.add('active-eyedropper');
         document.body.style.cursor = 'url("data:image/svg+xml;utf8,<svg xmlns=\'http://www.w3.org/2000/svg\' width=\'32\' height=\'32\' style=\'fill:white\'><text y=\'24\' font-size=\'24\'>🖌️</text></svg>") 2 22, auto';
+        if (controls) controls.enabled = false;
       } else {
         brushBtn.textContent = '🎨 브러쉬 모드 켜기';
         brushBtn.classList.remove('active-eyedropper');
         document.body.style.cursor = 'default';
+        if (controls) controls.enabled = true;
       }
     });
   }
@@ -5277,6 +5389,7 @@ document.addEventListener('DOMContentLoaded', () => {
         // Turn off brush mode automatically
         if (isBrushActive) {
           isBrushActive = false;
+          if (controls) controls.enabled = true;
           const brushBtn = document.getElementById('camo-brush-btn');
           if (brushBtn) {
             brushBtn.textContent = '🎨 브러쉬 모드 켜기';

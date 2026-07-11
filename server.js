@@ -192,27 +192,27 @@ function generateProps() {
     { name: 'hazmat_barrel', x: 9.0, z: 9.0, color: '#ff5500', rotationY: 0 },
     
     // 1.5 NEW Colorful Props & Multi-Tier Platforms (원색 위장 사물 및 복층 발판)
-    { name: 'multi_tier_platform', x: -13.0, z: -10.0, color: '#ff3333', rotationY: 0 },
-    { name: 'multi_tier_platform', x: 12.0, z: -12.0, color: '#39ff14', rotationY: Math.PI / 4 },
-    { name: 'multi_tier_platform', x: 14.0, z: 12.0, color: '#00f0ff', rotationY: -Math.PI / 3 },
-    { name: 'multi_tier_platform', x: -14.0, z: 15.0, color: '#ffea00', rotationY: Math.PI / 2 },
+    { name: 'multi_tier_platform', x: -20.0, z: -10.0, color: '#ff3333', rotationY: 0 },
+    { name: 'multi_tier_platform', x: 24.5, z: -13.5, color: '#39ff14', rotationY: 0 },
+    { name: 'multi_tier_platform', x: 12.0, z: 20.0, color: '#00f0ff', rotationY: 0 },
+    { name: 'multi_tier_platform', x: -20.0, z: 12.0, color: '#ffea00', rotationY: 0 },
 
-    { name: 'toy_block', x: -7.0, z: -6.0, color: '#ff3333', rotationY: Math.PI / 6 },
-    { name: 'toy_block', x: 7.0, z: -8.0, color: '#00f0ff', rotationY: -Math.PI / 8 },
-    { name: 'toy_block', x: 8.0, z: 6.0, color: '#ffea00', rotationY: Math.PI / 4 },
+    { name: 'toy_block', x: -7.0, z: -6.0, color: '#ff3333', rotationY: 0 },
+    { name: 'toy_block', x: 7.0, z: -8.0, color: '#00f0ff', rotationY: Math.PI / 2 },
+    { name: 'toy_block', x: 8.0, z: 6.0, color: '#ffea00', rotationY: 0 },
     { name: 'toy_block', x: -6.0, z: -13.0, color: '#e040fb', rotationY: 0 },
     
-    { name: 'toy_dice', x: -8.0, z: -4.0, color: '#39ff14', rotationY: Math.PI / 3 },
-    { name: 'toy_dice', x: 9.0, z: -5.0, color: '#ff5252', rotationY: -Math.PI / 5 },
-    { name: 'toy_dice', x: -12.0, z: -7.0, color: '#ff4081', rotationY: Math.PI / 2.5 },
+    { name: 'toy_dice', x: -8.0, z: -4.0, color: '#39ff14', rotationY: 0 },
+    { name: 'toy_dice', x: 9.0, z: -5.0, color: '#ff5252', rotationY: Math.PI / 2 },
+    { name: 'toy_dice', x: -12.0, z: -7.0, color: '#ff4081', rotationY: 0 },
     
     { name: 'paint_can', x: -4.0, z: -8.0, color: '#ffea00', rotationY: 0 },
-    { name: 'paint_can', x: 4.0, z: 8.0, color: '#39ff14', rotationY: Math.PI / 7 },
-    { name: 'paint_can', x: 13.0, z: -5.0, color: '#00f0ff', rotationY: -Math.PI / 9 },
+    { name: 'paint_can', x: 4.0, z: 8.0, color: '#39ff14', rotationY: 0 },
+    { name: 'paint_can', x: 13.0, z: -5.0, color: '#00f0ff', rotationY: Math.PI / 2 },
     
-    { name: 'giant_candy', x: -5.0, z: -11.0, color: '#ff4081', rotationY: Math.PI / 5 },
-    { name: 'giant_candy', x: 5.0, z: -12.0, color: '#e040fb', rotationY: -Math.PI / 6 },
-    { name: 'giant_candy', x: 11.0, z: 5.0, color: '#ffea00', rotationY: Math.PI / 3.5 },
+    { name: 'giant_candy', x: -5.0, z: -11.0, color: '#ff4081', rotationY: 0 },
+    { name: 'giant_candy', x: 5.0, z: -12.0, color: '#e040fb', rotationY: Math.PI / 2 },
+    { name: 'giant_candy', x: 11.0, z: 5.0, color: '#ffea00', rotationY: 0 },
     
     { name: 'retro_arcade', x: -11.0, z: -13.0, color: '#39ff14', rotationY: Math.PI / 2 },
     { name: 'retro_arcade', x: 13.0, z: -13.0, color: '#e040fb', rotationY: -Math.PI / 2 },
@@ -332,7 +332,8 @@ function generateProps() {
     // Check collision with already placed props with a 1.2m margin
     if (isValid) {
       for (const placed of placedProps) {
-        if (intersects(testProp, placed, 1.2)) {
+        const margin = (p.name === 'multi_tier_platform' || placed.name === 'multi_tier_platform') ? 3.2 : 1.2;
+        if (intersects(testProp, placed, margin)) {
           isValid = false;
           break;
         }
@@ -387,7 +388,8 @@ function generateProps() {
           // Check already placed props
           if (testValid) {
             for (const placed of placedProps) {
-              if (intersects(testProp, placed, 1.2)) {
+              const margin = (p.name === 'multi_tier_platform' || placed.name === 'multi_tier_platform') ? 3.2 : 1.2;
+              if (intersects(testProp, placed, margin)) {
                 testValid = false;
                 break;
               }
