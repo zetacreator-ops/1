@@ -16,6 +16,14 @@
   <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
 </head>
 <body>
+  <!-- 역할 거대 중앙 오버레이 알림 (Request 2!) -->
+  <div id="role-announcement" class="role-announcement-overlay hidden">
+    <div class="role-announcement-content">
+      <div id="role-announce-title" class="role-announce-title">당신은 카멜레온입니다</div>
+      <div id="role-announce-desc" class="role-announce-desc">사물로 변신하고 브러쉬로 똑같이 위장하세요!</div>
+    </div>
+  </div>
+
   <!-- 3D View Container -->
   <div id="canvas-container"></div>
 

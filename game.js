@@ -1121,10 +1121,40 @@ function init() {
 
 /// Generate Spaceship Environment (Industrial Design & High-tech Devices)
 function createSpaceshipEnvironment() {
+  // 3D 공간 노이즈 점 패턴 텍스처 생성기 (Request!)
+  function createDottedPatternTexture(baseColorHex, dotColorHex, repeatX, repeatY) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 64;
+    canvas.height = 64;
+    const ctx = canvas.getContext('2d');
+    
+    // 바탕색 채우기
+    ctx.fillStyle = baseColorHex;
+    ctx.fillRect(0, 0, 64, 64);
+    
+    // 은은한 아주 작은 노이즈 도트 흩뿌리기
+    ctx.fillStyle = dotColorHex;
+    for (let i = 0; i < 35; i++) {
+      const rx = Math.random() * 64;
+      const ry = Math.random() * 64;
+      ctx.fillRect(rx, ry, 1.2, 1.2); // 아주 작은 1.2px 점
+    }
+    
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.wrapS = THREE.RepeatWrapping;
+    texture.wrapT = THREE.RepeatWrapping;
+    texture.repeat.set(repeatX, repeatY);
+    return texture;
+  }
+
+  const floorTex = createDottedPatternTexture('#311b92', '#512da8', 40, 40);
+  const ceilTex = createDottedPatternTexture('#311b92', '#512da8', 40, 40);
+  const wallTex = createDottedPatternTexture('#311b92', '#512da8', 40, 8);
+
   // 1. Pastel Mint Floor (Base spaceship floor with bright pastel tone)
   const floorGeo = new THREE.BoxGeometry(GRID_SIZE * TILE_SIZE, 0.5, GRID_SIZE * TILE_SIZE);
   const floorMat = new THREE.MeshBasicMaterial({
-    color: 0x311b92 // Dark Midnight Lavender (BasicMaterial to prevent washout)
+    map: floorTex // Dotted blue pattern (Request!)
   });
   const floor = new THREE.Mesh(floorGeo, floorMat);
   floor.position.y = -0.25;
@@ -1151,7 +1181,7 @@ function createSpaceshipEnvironment() {
   // Ceilings (Deep Lavender StandardMaterial)
   const ceilGeo = new THREE.BoxGeometry(GRID_SIZE * TILE_SIZE, 0.5, GRID_SIZE * TILE_SIZE);
   const ceilMat = new THREE.MeshStandardMaterial({
-    color: 0x311b92,
+    map: ceilTex, // Dotted blue pattern (Request!)
     roughness: 0.8,
     metalness: 0.02
   });
@@ -1195,7 +1225,7 @@ function createSpaceshipEnvironment() {
   // 3. Metallic Wall Panels with Procedural Bolts
   const wallGeoN = new THREE.BoxGeometry(GRID_SIZE * TILE_SIZE + 1, 8, 1);
   const wallMat = new THREE.MeshStandardMaterial({
-    color: 0x311b92, // Dark Midnight Lavender (Same as Ceiling)
+    map: wallTex, // Dotted blue pattern (Request!)
     metalness: 0.05,
     roughness: 0.9
   });
@@ -2837,7 +2867,7 @@ function setupSockets() {
         const nameSpan = document.createElement('span');
         const isMe = id === myId;
         const hostLabel = id === hostId ? ' (방장 👑)' : '';
-        const preferredRoleText = player.preferredRole === 'HUNTER' ? ' 술래' : ' 위장';
+        const preferredRoleText = player.preferredRole === 'HUNTER' ? ' 🔫술래' : (player.preferredRole === 'CHAMELEON' ? ' 🦎위장' : ' ❔선택 중');
         nameSpan.innerHTML = `<strong>${player.nickname}</strong>${hostLabel} <span style="font-size:0.75rem; color:#888;">[${preferredRoleText}]</span>${isMe ? ' (나)' : ''}`;
         
         const badge = document.createElement('span');
@@ -3184,6 +3214,37 @@ function setupSockets() {
     if (!isTouchDevice && myRole === 'HUNTER') {
       requestPointerLock();
     }
+
+    // 역할별 거대 알림 연출 (Request 2!)
+    const rAnnounce = document.getElementById('role-announcement');
+    const rAnnounceTitle = document.getElementById('role-announce-title');
+    const rAnnounceDesc = document.getElementById('role-announce-desc');
+
+    if (rAnnounce && rAnnounceTitle && rAnnounceDesc) {
+      rAnnounce.className = 'role-announcement-overlay'; // Reset classes
+      rAnnounce.classList.add(myRole === 'HUNTER' ? 'hunter-theme' : 'chameleon-theme');
+      
+      if (myRole === 'HUNTER') {
+        rAnnounceTitle.textContent = '당신은 보안 술래 (HUNTER) 입니다';
+        rAnnounceDesc.textContent = '숨은 카멜레온을 찾아 빔 소총으로 모두 소탕하세요!';
+      } else {
+        rAnnounceTitle.textContent = '당신은 위장자 (CHAMELEON) 입니다';
+        rAnnounceDesc.textContent = '사물로 변형하고 브러쉬를 사용해 방 내부로 완전히 위장하세요!';
+      }
+      
+      rAnnounce.classList.remove('hidden');
+      
+      // 3.5초 뒤 서서히 사라짐
+      setTimeout(() => {
+        rAnnounce.style.transition = 'opacity 0.8s ease';
+        rAnnounce.style.opacity = '0';
+        setTimeout(() => {
+          rAnnounce.classList.add('hidden');
+          rAnnounce.style.opacity = '1';
+          rAnnounce.style.transition = '';
+        }, 800);
+      }, 3500);
+    }
   });
 
   socket.on('timer_update', (time) => {
@@ -3459,6 +3520,17 @@ function spawnRemotePlayer(data) {
   const model = buildPlayerModel(data.morphType, data.morphColor);
   model.name = 'model';
   group.add(model);
+
+  // 카멜레온 피격 판정 반경 확장용 투명 힛박스 (Request 3!)
+  if (data.role === 'CHAMELEON') {
+    const hitGeo = new THREE.SphereGeometry(0.55, 8, 8); // 넉넉하게 0.55m 구체 가드 얹음
+    const hitMat = new THREE.MeshBasicMaterial({ visible: false }); // 투명 보이지 않음
+    const hitMesh = new THREE.Mesh(hitGeo, hitMat);
+    hitMesh.name = 'hitbox_mesh';
+    hitMesh.position.y = 0.55; // 중심 높이 조율
+    hitMesh.userData = { targetId: data.id };
+    model.add(hitMesh);
+  }
 
   // Replay custom painting strokes!
   replayPaintStrokes(model, data.paintStrokes);
@@ -4847,6 +4919,18 @@ function fixedUpdate(fixedDt) {
       }
     }
   });
+
+  // 누운 상태로 러그 단상 밑으로 기어들어가 파묻히는 오류 방쇄 (Request 2!)
+  if (myRole === 'CHAMELEON' && chameleonZones.length > 0) {
+    const zone = chameleonZones[0];
+    const dx = physicsPos.x - zone.x;
+    const dz = physicsPos.z - zone.z;
+    const dist = Math.sqrt(dx * dx + dz * dz);
+    // 러그 단상 반경(zone.r) 이내이고 비행/날기 상태가 아닐 때 고도 최하단을 0.12m 로 강력 Clamping!
+    if (dist < zone.r && !isFlying) {
+      physicsPos.y = Math.max(0.12, physicsPos.y);
+    }
+  }
 }
 
 function updateDollPhysics(dt) {
@@ -4867,8 +4951,36 @@ function updateDollPhysics(dt) {
   const pileCenterX = -10.0;
   const pileCenterZ = 8.0;
 
+  // 1. 인형 간 상호 척력 및 연쇄 충돌 (Doll-to-Doll Repulsion - Request 해결!)
+  for (let i = 0; i < dollsData.length; i++) {
+    const d1 = dollsData[i];
+    for (let j = i + 1; j < dollsData.length; j++) {
+      const d2 = dollsData[j];
+      
+      const dx = d2.x - d1.x;
+      const dz = d2.z - d1.z;
+      const dist = Math.sqrt(dx * dx + dz * dz);
+      const minDist = 0.82; // 두 인형 간 최소 안전 거리 (0.41m * 2)
+      
+      if (dist < minDist) {
+        const overlap = minDist - dist;
+        const pushX = dist > 0.01 ? (dx / dist) * overlap * 12.0 : (Math.random() - 0.5) * overlap * 12.0;
+        const pushZ = dist > 0.01 ? (dz / dist) * overlap * 12.0 : (Math.random() - 0.5) * overlap * 12.0;
+        
+        d1.isDynamic = true;
+        d2.isDynamic = true;
+        
+        // 반대 방향으로 연쇄 튕김 속도 가산!
+        d1.vx -= pushX * 0.5;
+        d1.vz -= pushZ * 0.5;
+        d2.vx += pushX * 0.5;
+        d2.vz += pushZ * 0.5;
+      }
+    }
+  }
+
   dollsData.forEach((d) => {
-    // 1. 레이캐스트를 통한 실제 바닥 표면 높이 탐색 (Y축 뚫림 방쇄 및 CCD)
+    // 2. 레이캐스트를 통한 실제 바닥 표면 높이 탐색 (Y축 뚫림 방쇄 및 CCD)
     const raycaster = new THREE.Raycaster();
     const downDir = new THREE.Vector3(0, -1, 0);
     const origin = new THREE.Vector3(d.x, 10.0, d.z);
@@ -4883,7 +4995,7 @@ function updateDollPhysics(dt) {
       }
     }
 
-    // 헌터와의 3D 거리 계산 및 척력(AddForce) 주입
+    // 헌터와의 3D 거리 계산 및 척력(AddForce) 주입 (감지 반경 3.0m로 2배 확장! - Request 해결!)
     let distToHunter = Infinity;
     if (hunterPos) {
       const dx = d.x - hunterPos.x;
@@ -4891,8 +5003,8 @@ function updateDollPhysics(dt) {
       const dz = d.z - hunterPos.z;
       distToHunter = Math.sqrt(dx * dx + dy * dy + dz * dz);
       
-      // 헌터의 물리 충돌 반경(1.8m) 이내 진입 시 강체 활성화 및 척력 폭발
-      if (distToHunter < 1.8) {
+      // 헌터의 물리 충돌 반경(3.0m) 이내 진입 시 강체 활성화 및 척력 폭발
+      if (distToHunter < 3.0) {
         d.isDynamic = true;
         
         // 헌터로부터 멀어지는 방향 벡터 계산
@@ -4902,17 +5014,17 @@ function updateDollPhysics(dt) {
         const pushDirX = len > 0.01 ? fDx / len : (Math.random() - 0.5);
         const pushDirZ = len > 0.01 ? fDz / len : (Math.random() - 0.5);
         
-        // 척력 적용: 양옆으로 퍼지고 위로 팝콘처럼 튀는 연출
-        const forceMagnitude = (1.8 - distToHunter) * 12.0;
+        // 척력 강도 폭발적으로 증폭! (수평 22.0배, 수직 11.0배 - Request 해결!)
+        const forceMagnitude = (3.0 - distToHunter) * 22.0;
         d.vx += pushDirX * forceMagnitude;
         d.vz += pushDirZ * forceMagnitude;
         if (d.canJump && d.y - groundY < 0.2) {
-          d.vy += (1.8 - distToHunter) * 6.0; // 10%의 canJump 활성 인형만 공중 부양 척력 허용
+          d.vy += (3.0 - distToHunter) * 11.0; 
         }
       }
     }
 
-    // 2. 동적 물리 연산 (Dynamic Rigidbody 시뮬레이션)
+    // 3. 동적 물리 연산 (Dynamic Rigidbody 시뮬레이션)
     if (d.isDynamic) {
       // 3D 중력 가산
       d.vy -= 9.8 * dt;
@@ -5649,6 +5761,18 @@ function showCamoPalette(show) {
     } else {
       camoPaletteOverlay.classList.add('hidden');
       if (camoTogglePaletteBtn) camoTogglePaletteBtn.classList.remove('hidden');
+
+      // 위장 설정을 끄면 브러쉬 모드도 함께 꺼짐 처리 (Request 1!)
+      if (isBrushActive) {
+        isBrushActive = false;
+        if (controls) controls.enabled = true;
+        const brushBtn = document.getElementById('camo-brush-btn');
+        if (brushBtn) {
+          brushBtn.textContent = '🎨 브러쉬 모드 켜기';
+          brushBtn.classList.remove('active-eyedropper');
+        }
+        document.body.style.cursor = 'default';
+      }
     }
   }
 }
@@ -5819,14 +5943,45 @@ function play3DTaunt(playerId, tx, ty, tz) {
   if (!ctx) return;
   
   const posAudio = new THREE.PositionalAudio(audioListener);
-  posAudio.setRefDistance(5.0);
-  posAudio.setMaxDistance(45.0);
-  posAudio.setRolloffFactor(1.5);
+  posAudio.setRefDistance(2.0); // Better near distance spatial panning (Request 4!)
+  posAudio.setMaxDistance(50.0);
+  posAudio.setRolloffFactor(1.0); // Standard linear rolloff to propagate further (Request 4!)
   
   const soundSource = new THREE.Object3D();
   soundSource.position.set(tx, ty, tz);
   scene.add(soundSource);
   soundSource.add(posAudio);
+
+  // 3D 도발 음파 탐지 링 생성 (Soundwave visual indicator - Request 4!)
+  const waveGeo = new THREE.RingGeometry(0.1, 1.2, 32);
+  const waveMat = new THREE.MeshBasicMaterial({
+    color: 0xff3131,
+    side: THREE.DoubleSide,
+    transparent: true,
+    opacity: 0.8,
+    depthWrite: false
+  });
+  const waveMesh = new THREE.Mesh(waveGeo, waveMat);
+  waveMesh.rotation.x = -Math.PI / 2; // Flat on ground
+  waveMesh.position.set(tx, ty + 0.05, tz); // Slightly above floor level
+  scene.add(waveMesh);
+
+  let waveScale = 1.0;
+  let waveOpacity = 0.8;
+  const waveInterval = setInterval(() => {
+    waveScale += 0.12;
+    waveOpacity -= 0.06;
+    if (waveMesh) {
+      waveMesh.scale.set(waveScale, waveScale, 1);
+      waveMat.opacity = Math.max(0, waveOpacity);
+    }
+    if (waveOpacity <= 0) {
+      clearInterval(waveInterval);
+      scene.remove(waveMesh);
+      waveGeo.dispose();
+      waveMat.dispose();
+    }
+  }, 50);
   
   let hash = 0;
   for (let i = 0; i < playerId.length; i++) {

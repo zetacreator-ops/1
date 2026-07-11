@@ -465,7 +465,7 @@ io.on('connection', (socket) => {
       y: 0.0,
       z: 0,
       rotationY: 0,
-      preferredRole: preferredRole || 'CHAMELEON', 
+      preferredRole: preferredRole || 'NONE', 
       role: 'LOBBY',
       morphType: 'default',
       morphColor: '#ffffff',
@@ -817,21 +817,84 @@ function startNewRound(roomName, customDuration) {
   room.activeProps = generateProps(); 
 
   let hunterIds = [];
+  let chameleonIds = [];
 
   const requestedHunters = activeIds.filter(id => room.players[id].preferredRole === 'HUNTER');
-  if (requestedHunters.length > 0) {
-    // 만약 모든 플레이어가 술래를 신청한 경우, 최소 1명은 강제 카멜레온으로 배정해 게임 성립!
-    if (requestedHunters.length === activeIds.length && activeIds.length > 1) {
-      const forceChamIdx = Math.floor(Math.random() * requestedHunters.length);
-      const forceChamId = requestedHunters[forceChamIdx];
-      hunterIds = requestedHunters.filter(id => id !== forceChamId);
+  const requestedChameleons = activeIds.filter(id => room.players[id].preferredRole === 'CHAMELEON');
+  const requestedNones = activeIds.filter(id => room.players[id].preferredRole === 'NONE' || !room.players[id].preferredRole);
+
+  if (activeIds.length === 1) {
+    // 1인 싱글 테스트 모드: 선택한 대로 가기
+    const singleId = activeIds[0];
+    if (room.players[singleId].preferredRole === 'HUNTER') {
+      hunterIds = [singleId];
     } else {
-      hunterIds = [...requestedHunters];
+      chameleonIds = [singleId];
     }
   } else {
-    // 술래 신청자가 없으면 무작위 1명 배정
-    const randomHunter = activeIds[Math.floor(Math.random() * activeIds.length)];
-    hunterIds = [randomHunter];
+    // 2인 이상 멀티플레이어 배정
+    const tempHunters = [...requestedHunters];
+    const tempChameleons = [...requestedChameleons];
+
+    if (tempHunters.length > 0 && tempChameleons.length === 0) {
+      // 1) 술래 신청자만 존재하고 카멜레온 신청자가 없음: NONE 중 1명을 카멜레온으로 강제 배정
+      if (requestedNones.length > 0) {
+        const randomChamIdx = Math.floor(Math.random() * requestedNones.length);
+        const randomChamId = requestedNones[randomChamIdx];
+        tempChameleons.push(randomChamId);
+        
+        requestedNones.forEach((id, idx) => {
+          if (idx !== randomChamIdx) tempHunters.push(id);
+        });
+      } else {
+        const forceChamIdx = Math.floor(Math.random() * tempHunters.length);
+        const forceChamId = tempHunters[forceChamIdx];
+        tempChameleons.push(forceChamId);
+        tempHunters.splice(forceChamIdx, 1);
+      }
+      hunterIds = tempHunters;
+      chameleonIds = tempChameleons;
+    } else if (tempChameleons.length > 0 && tempHunters.length === 0) {
+      // 2) 카멜레온 신청자만 존재하고 술래 신청자가 없음: NONE 중 1명을 술래로 강제 배정 (Request 2 해결!)
+      if (requestedNones.length > 0) {
+        const randomHunterIdx = Math.floor(Math.random() * requestedNones.length);
+        const randomHunterId = requestedNones[randomHunterIdx];
+        tempHunters.push(randomHunterId);
+        
+        requestedNones.forEach((id, idx) => {
+          if (idx !== randomHunterIdx) tempChameleons.push(id);
+        });
+      } else {
+        const forceHunterIdx = Math.floor(Math.random() * tempChameleons.length);
+        const forceHunterId = tempChameleons[forceHunterIdx];
+        tempHunters.push(forceHunterId);
+        tempChameleons.splice(forceHunterIdx, 1);
+      }
+      hunterIds = tempHunters;
+      chameleonIds = tempChameleons;
+    } else if (tempHunters.length === 0 && tempChameleons.length === 0) {
+      // 3) 모두가 NONE (미선택) 인 경우: 무작위 1명 헌터, 나머지 카멜레온
+      const forceHunterIdx = Math.floor(Math.random() * activeIds.length);
+      const forceHunterId = activeIds[forceHunterIdx];
+      tempHunters.push(forceHunterId);
+      activeIds.forEach(id => {
+        if (id !== forceHunterId) tempChameleons.push(id);
+      });
+      hunterIds = tempHunters;
+      chameleonIds = tempChameleons;
+    } else {
+      // 4) 헌터 신청자도 있고 카멜레온 신청자도 있는 경우: 각자 신청한 역할 100% 매칭 보장하며, NONE 유저들을 밸런스에 맞춰 배정
+      hunterIds = [...tempHunters];
+      chameleonIds = [...tempChameleons];
+      
+      requestedNones.forEach(id => {
+        if (hunterIds.length <= chameleonIds.length) {
+          hunterIds.push(id);
+        } else {
+          chameleonIds.push(id);
+        }
+      });
+    }
   }
 
   // 1. 피셔-예이츠 셔플로 스폰 포인트 섞기

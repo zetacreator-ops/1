@@ -1538,3 +1538,64 @@ button, input, select, textarea, .color-dot, .role-btn, .neon-btn, .touch-action
     padding: 3px 6px;
   }
 }
+
+
+/* 역할 거대 중앙 오버레이 알림 (Request 2!) */
+.role-announcement-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100vw;
+  height: 100vh;
+  background: rgba(0, 0, 0, 0.82);
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  z-index: 10000; /* 완전 최상단 */
+  pointer-events: none;
+  animation: fadeIn 0.4s ease-out forwards;
+}
+.role-announcement-content {
+  text-align: center;
+  padding: 40px 60px;
+  border-radius: 24px;
+  background: rgba(15, 10, 25, 0.9);
+  border: 2px solid rgba(255, 255, 255, 0.1);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.8);
+  transform: scale(0.9);
+  animation: scaleUpAnnounce 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards;
+}
+.role-announcement-overlay.hunter-theme .role-announcement-content {
+  border-color: rgba(255, 49, 49, 0.6);
+  box-shadow: 0 0 40px rgba(255, 49, 49, 0.4);
+}
+.role-announcement-overlay.chameleon-theme .role-announcement-content {
+  border-color: rgba(57, 255, 20, 0.6);
+  box-shadow: 0 0 40px rgba(57, 255, 20, 0.3);
+}
+.role-announce-title {
+  font-family: 'Outfit', 'Noto Sans KR', sans-serif;
+  font-size: 3.2rem;
+  font-weight: 900;
+  letter-spacing: 2px;
+  margin-bottom: 15px;
+  text-transform: uppercase;
+}
+.role-announcement-overlay.hunter-theme .role-announce-title {
+  color: #ff3131;
+  text-shadow: 0 0 25px rgba(255, 49, 49, 0.8);
+}
+.role-announcement-overlay.chameleon-theme .role-announce-title {
+  color: #39ff14;
+  text-shadow: 0 0 25px rgba(57, 255, 20, 0.8);
+}
+.role-announce-desc {
+  font-size: 1.3rem;
+  font-weight: 600;
+  color: #eceff1;
+  text-shadow: 0 2px 4px rgba(0,0,0,0.5);
+}
+
+@keyframes scaleUpAnnounce {
+  to { transform: scale(1.0); }
+}
