@@ -938,6 +938,23 @@ function init() {
     isDescending = false;
   });
   
+  // 핀치 줌(Pinch-to-zoom) 차단 (화면 비율 고정 - Request 3!)
+  document.addEventListener('touchmove', (e) => {
+    if (e.touches.length > 1) {
+      e.preventDefault();
+    }
+  }, { passive: false });
+
+  // 더블 탭 줌(Double-tap-to-zoom) 차단 (화면 비율 고정 - Request 3!)
+  let lastTouchTime = 0;
+  document.addEventListener('touchend', (e) => {
+    const now = Date.now();
+    if (now - lastTouchTime <= 300) {
+      e.preventDefault();
+    }
+    lastTouchTime = now;
+  }, { passive: false });
+  
   
   canvasContainer.addEventListener('mousedown', onCanvasMouseDown);
   window.addEventListener('mousemove', onCanvasMouseMove);
@@ -3202,7 +3219,32 @@ function setupSockets() {
       if (!isTouchDevice) {
         document.exitPointerLock();
       }
-      mobileControls.classList.add('hidden');
+
+      // Auto switch to Free Spectator camera (Request 4!)
+      isFreeCam = true;
+      if (controls) controls.enabled = true;
+      
+      const camoFreeCamBtn = document.getElementById('camo-freecam-btn');
+      if (camoFreeCamBtn) {
+        camoFreeCamBtn.textContent = '🎥 자유시점 카메라 끄기';
+        camoFreeCamBtn.style.background = '#e91e63';
+        camoFreeCamBtn.style.borderColor = '#ff6090';
+      }
+      
+      camera.position.set(0, 0, 0);
+      camera.rotation.set(0, 0, 0);
+      pitchObject.rotation.set(0, 0, 0);
+
+      // Keep joystick panel visible for spec flying but hide action buttons on mobile
+      if (isTouchDevice) {
+        mobileControls.classList.remove('hidden');
+        if (touchTauntBtn) touchTauntBtn.classList.add('hidden');
+        if (touchStickBtn) touchStickBtn.classList.add('hidden');
+        if (touchLieBtn) touchLieBtn.classList.add('hidden');
+        if (touchClimbBtn) touchClimbBtn.classList.add('hidden');
+        const touchDescendBtn = document.getElementById('touch-descend-btn');
+        if (touchDescendBtn) touchDescendBtn.classList.add('hidden');
+      }
     } else if (remotePlayers[data.targetId]) {
       pos.copy(remotePlayers[data.targetId].position);
       scene.remove(remotePlayers[data.targetId]);
@@ -4031,6 +4073,14 @@ function onKeyDown(e) {
   // Stick/Anchor: Q key (Disabled in Free Cam)
   if (e.code === 'KeyQ' && myRole === 'CHAMELEON' && !isFreeCam) {
     toggleStickToNearest();
+  }
+
+  // Camo Color Palette Toggle: V key (Request 2!)
+  if (e.code === 'KeyV' && myRole === 'CHAMELEON') {
+    e.preventDefault();
+    const camoPaletteOverlay = document.getElementById('camo-color-palette');
+    const isHidden = camoPaletteOverlay ? camoPaletteOverlay.classList.contains('hidden') : true;
+    showCamoPalette(isHidden);
   }
 
   // Lying Down: X key

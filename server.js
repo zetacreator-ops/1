@@ -816,20 +816,22 @@ function startNewRound(roomName, customDuration) {
   room.gravityDirection = 1; // Start normal gravity
   room.activeProps = generateProps(); 
 
-  let hunterId = null;
+  let hunterIds = [];
 
-  if (activeIds.length === 1) {
-    const singleId = activeIds[0];
-    if (room.players[singleId].preferredRole === 'HUNTER') {
-      hunterId = singleId;
+  const requestedHunters = activeIds.filter(id => room.players[id].preferredRole === 'HUNTER');
+  if (requestedHunters.length > 0) {
+    // 만약 모든 플레이어가 술래를 신청한 경우, 최소 1명은 강제 카멜레온으로 배정해 게임 성립!
+    if (requestedHunters.length === activeIds.length && activeIds.length > 1) {
+      const forceChamIdx = Math.floor(Math.random() * requestedHunters.length);
+      const forceChamId = requestedHunters[forceChamIdx];
+      hunterIds = requestedHunters.filter(id => id !== forceChamId);
+    } else {
+      hunterIds = [...requestedHunters];
     }
   } else {
-    const requestedHunters = activeIds.filter(id => room.players[id].preferredRole === 'HUNTER');
-    if (requestedHunters.length > 0) {
-      hunterId = requestedHunters[Math.floor(Math.random() * requestedHunters.length)];
-    } else {
-      hunterId = activeIds[Math.floor(Math.random() * activeIds.length)];
-    }
+    // 술래 신청자가 없으면 무작위 1명 배정
+    const randomHunter = activeIds[Math.floor(Math.random() * activeIds.length)];
+    hunterIds = [randomHunter];
   }
 
   // 1. 피셔-예이츠 셔플로 스폰 포인트 섞기
@@ -850,7 +852,7 @@ function startNewRound(roomName, customDuration) {
     room.players[id].isReady = false;
     room.players[id].score = 0;
 
-    if (id === hunterId) {
+    if (hunterIds.includes(id)) {
       room.players[id].role = 'HUNTER';
     } else {
       room.players[id].role = 'CHAMELEON';
@@ -871,12 +873,20 @@ function startNewRound(roomName, customDuration) {
     room.players[id].y = 0.0;
   });
 
-  // 3. 헌터와 카멜레온 간 최소 격리거리 18m 이상 필터링
-  if (hunterId && room.players[hunterId]) {
-    const MIN_DISTANCE = 18.0;
+  // 3. 다중 헌터들의 스폰 위치 격리 및 겹침 방지 스폰 배정 (최소 격리거리 18m 보장)
+  const MIN_DISTANCE = 18.0;
+  const usedSpawnPoints = [];
+
+  hunterIds.forEach(hId => {
+    if (!room.players[hId]) return;
     
     const hunterCandidates = SPAWN_POINTS.filter(point => {
-      for (let chamId of chameleonPlayers) {
+      // 1) 이미 다른 헌터가 배정된 좌표는 제외
+      for (const used of usedSpawnPoints) {
+        if (used.x === point.x && used.z === point.z) return false;
+      }
+      // 2) 카멜레온들과의 최소 18m 격리
+      for (const chamId of chameleonPlayers) {
         const cham = room.players[chamId];
         const dx = point.x - cham.x;
         const dz = point.z - cham.z;
@@ -890,9 +900,12 @@ function startNewRound(roomName, customDuration) {
     if (hunterCandidates.length > 0) {
       selectedHunterPoint = hunterCandidates[Math.floor(Math.random() * hunterCandidates.length)];
     } else {
-      // Fallback: 가장 격리 거리가 먼 포인트를 차선책으로 선택
+      // Fallback: 가장 격리 거리가 먼 포인트를 차선책으로 선택 (이미 사용된 헌터 스폰 좌표 제외)
       let maxDistSum = -1;
       SPAWN_POINTS.forEach(point => {
+        const isUsed = usedSpawnPoints.some(used => used.x === point.x && used.z === point.z);
+        if (isUsed) return;
+
         let distSum = 0;
         chameleonPlayers.forEach(chamId => {
           const cham = room.players[chamId];
@@ -905,24 +918,30 @@ function startNewRound(roomName, customDuration) {
           selectedHunterPoint = point;
         }
       });
+      
+      if (!selectedHunterPoint) {
+        selectedHunterPoint = SPAWN_POINTS.find(point => !usedSpawnPoints.some(used => used.x === point.x && used.z === point.z)) || SPAWN_POINTS[0];
+      }
     }
 
-    room.players[hunterId].x = selectedHunterPoint.x;
-    room.players[hunterId].z = selectedHunterPoint.z;
-    room.players[hunterId].y = 0.0;
-  }
+    usedSpawnPoints.push(selectedHunterPoint);
+    room.players[hId].x = selectedHunterPoint.x;
+    room.players[hId].z = selectedHunterPoint.z;
+    room.players[hId].y = 0.0;
+  });
 
   io.to(roomName).emit('round_started', {
     players: room.players,
     props: room.activeProps,
-    hunterId: hunterId,
+    hunterId: hunterIds[0] || null, // 하위 호환성 유지
+    hunterIds: hunterIds,           // 다중 헌터 목록 전송
     gravityDirection: room.gravityDirection
   });
 
-  const hunterName = (hunterId && room.players[hunterId]) ? room.players[hunterId].nickname : '없음 (싱글 테스트)';
+  const hunterNames = hunterIds.map(id => room.players[id] ? room.players[id].nickname : '').filter(n => n).join(', ');
   io.to(roomName).emit('chat_message', {
     sender: 'SYSTEM',
-    text: `🚨 우주선 보안구역 작전 시작! [보안 술래]: ${hunterName}`,
+    text: `🚨 우주선 보안구역 작전 시작! [보안 술래]: ${hunterNames}`,
     color: '#00f0ff'
   });
 
