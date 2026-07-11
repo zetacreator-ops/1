@@ -44,13 +44,29 @@
       <button id="touch-shoot-btn" class="touch-action-btn shoot-btn hidden">LASER SHOOT</button>
       <!-- Morph Button (Chameleon) (Kept in DOM to prevent JS crash, hidden via class) -->
       <button id="touch-morph-btn" class="touch-action-btn morph-btn hidden">MORPH</button>
+      <!-- Taunt Button (Chameleon) -->
+      <button id="touch-taunt-btn" class="touch-action-btn touch-taunt-btn hidden">😜 도발하기</button>
       <!-- Lie Down Button (Chameleon) -->
       <button id="touch-lie-btn" class="touch-action-btn lie-btn hidden">눕기</button>
       <!-- Crouch Button (All) -->
       <button id="touch-crouch-btn" class="touch-action-btn crouch-btn hidden">웅크리기</button>
+      <!-- Jump Button (All) -->
+      <button id="touch-jump-btn" class="touch-action-btn jump-btn">점프</button>
       <!-- Climb Button (All) -->
-      <button id="touch-climb-btn" class="touch-action-btn climb-btn">비행/기어오르기</button>
+      <button id="touch-climb-btn" class="touch-action-btn climb-btn">날기/비행</button>
+      <!-- Descend Button (All) -->
+      <button id="touch-descend-btn" class="touch-action-btn descend-btn">하강</button>
     </div>
+  </div>
+
+  <!-- PC controls guide panel (Shown when playing as Chameleon on PC) -->
+  <div id="pc-controls-guide" class="pc-controls-guide-panel hidden">
+    <div class="pc-guide-title">🎮 카멜레온 조작 가이드</div>
+    <div class="pc-guide-item"><span class="key-badge">Spacebar</span> 수직 점프</div>
+    <div class="pc-guide-item"><span class="key-badge">F</span> 날기 / 비행</div>
+    <div class="pc-guide-item"><span class="key-badge">C</span> 하강하기</div>
+    <div class="pc-guide-item"><span class="key-badge">X</span> 캐릭터 눕기</div>
+    <div class="pc-guide-item"><span class="key-badge">Enter</span> 😜 도발하기</div>
   </div>
 
   <!-- HUD Interface Overlay -->
@@ -63,6 +79,23 @@
           <span id="timer-val" class="stat-value" style="font-size: 3.5rem; font-weight: 900; color: #ff3131; text-shadow: 0 0 15px rgba(255, 49, 49, 0.7); font-family: 'Outfit', sans-serif; position: absolute; top: 20px; left: 50%; transform: translateX(-50%);"></span>
         </div>
         <span id="my-role-val" style="display: none;"></span>
+      </div>
+    </div>
+
+    <!-- Live Scoreboard Panel -->
+    <div id="scoreboard-panel" class="scoreboard-panel hidden">
+      <div class="scoreboard-top-row">
+        <div class="scoreboard-title-area">
+          <span id="scoreboard-count" class="scoreboard-count">0</span>
+          <span class="scoreboard-title">놓친 것 랭킹</span>
+        </div>
+        <div class="scoreboard-timer-box">
+          <div class="scoreboard-timer-label">next update</div>
+          <div id="scoreboard-next-timer" class="scoreboard-next-timer">5</div>
+        </div>
+      </div>
+      <div id="scoreboard-list" class="scoreboard-list">
+        <!-- Dynamically updated -->
       </div>
     </div>
 
@@ -92,8 +125,7 @@
     <!-- Floating Toggle Button for Palette (Shown when palette is hidden) -->
     <button id="camo-toggle-palette-btn" class="camo-toggle-palette-btn hidden">🎨 위장 설정</button>
 
-    <!-- Floating Lie Button (Right Side) -->
-    <button id="camo-lie-btn" class="camo-lie-btn-ui hidden">🛏️ 캐릭터 눕히기</button>
+
 
     <!-- Color Palette Overlay (For Hiders Camouflage Selection) -->
     <div id="camo-color-palette" class="color-palette-overlay hidden">
@@ -102,15 +134,20 @@
       <div class="picker-wheel-box">
         <input type="color" id="camo-color-input" value="#ffffff" />
       </div>
+      <div class="brush-size-selector">
+        <span class="selector-label">브러쉬 크기</span>
+        <div class="size-buttons">
+          <button id="brush-size-small" class="size-btn" data-size="small"><span class="dot dot-s">•</span></button>
+          <button id="brush-size-medium" class="size-btn active" data-size="medium"><span class="dot dot-m">●</span></button>
+          <button id="brush-size-large" class="size-btn" data-size="large"><span class="dot dot-l">⬤</span></button>
+        </div>
+      </div>
       <button id="camo-brush-btn" class="camo-brush-btn-ui">🎨 브러쉬 모드 켜기</button>
       <button id="camo-freecam-btn" class="camo-freecam-btn-ui">🎥 자유시점 카메라 켜기</button>
       <span class="camo-info-text" style="font-size:0.75rem; color:#8e9bb0;">마우스로 별을 문지르면 색칠돼요!</span>
     </div>
 
-    <!-- PC Chameleon Controller Panel (Shown on right side for desktop players) -->
-    <div id="pc-chameleon-panel" class="pc-camo-panel hidden">
-      <button id="pc-lie-btn" class="pc-camo-btn">🛏️ 캐릭터 눕히기</button>
-    </div>
+
   </div>
 
   <!-- Start Screen / Lobby Menu -->
@@ -220,6 +257,11 @@
       <h1 id="gameover-title" class="logo-text">MISSION OVER</h1>
       <p id="gameover-reason" class="fail-reason">우주선에서의 작전이 끝났습니다.</p>
       
+      <!-- Final Ranking Container -->
+      <div id="final-ranking-box" class="final-ranking-box">
+        <!-- Dynamically populated ranking table -->
+      </div>
+      
       <button id="lobby-btn" class="neon-btn">대기실로 돌아가기</button>
     </div>
   </div>
@@ -227,6 +269,6 @@
   <!-- Brush Circle Overlay Indicator -->
   <div id="brush-circle" class="brush-circle-indicator hidden"></div>
 
-  <script src="game.js"></script>
+  <script src="game.js?v=20260708_1846"></script>
 </body>
 </html>

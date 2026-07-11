@@ -9,6 +9,12 @@ let myRole = 'LOBBY';
 let isDead = false;
 let myNickname = 'Astronaut';
 let preferredRole = 'CHAMELEON'; 
+let isGameFrozen = false; 
+let scoreboardTimerVal = 5;
+let scoreboardInterval = null; 
+const touchTauntBtn = document.getElementById('touch-taunt-btn');
+const pcControlsGuide = document.getElementById('pc-controls-guide');
+let audioListener = null; 
 
 // Game configuration
 const GRID_SIZE = 18;
@@ -20,6 +26,11 @@ let scene, camera, renderer;
 let propsList = []; 
 let remotePlayers = {}; 
 let localPlayer = null; 
+let physicsPos = new THREE.Vector3(0, 0, 0);
+let physicsAccumulator = 0;
+let collidableObjects = [];
+let collidersList = [];
+let collisionGroup = null;
 let localPlayerModel = null; 
 let localGun = null; 
 
@@ -59,22 +70,388 @@ let keysPressed = {};
 let isCrouched = false;
 let isLyingDown = false; // Lying Down state
 let isClimbing = false;
+let isFlying = false;
 let isMouseDown = false;
 let lastMousePos = { x: 0, y: 0 };
 let isEyedropperActive = false;
 let isBrushActive = false; // Brush Mode state
+let activeBrushSize = 'medium'; // 'small', 'medium', 'large'
+const BRUSH_SIZES = { small: 12, medium: 26, large: 52 };
 let lastPaintUV = null; // Track coordinates for brush path interpolation
 let myPaintStrokes = []; // Track local player's custom painting strokes
 let isDescending = false; // Descending flight state
 let lastRemotePaintUV = {}; // Track coordinates for remote player brush interpolation
 let isLockedInPlace = false; // Stick/Anchor status
 let isFreeCam = false; // Free spec camera mode state
+let isInputLockedByFreeCam = false; // Temporary input lock when exiting Free Cam
 let bodyColors = {
   head: '#ffffff',
   torso: '#ffffff',
   arms: '#ffffff',
   legs: '#ffffff'
 };
+
+// Seamless Repeating Flower Pattern Floor globals and texture builder
+const TILE_COLORS = [
+  '#ff3131', // Red
+  '#00f0ff', // Cyan
+  '#39ff14', // Green
+  '#ffaa00', // Orange
+  '#ff00ff', // Magenta
+  '#7c4dff', // Purple
+  '#ffff00', // Yellow
+  '#ff66b2', // Pink
+  '#00e676'  // Bright green
+];
+
+// 9 flower nodes in a 512x512 canvas layout for dense seamless overlapping flowerbed (sizes scaled up 1.6x for maximum overlap)
+const flowerNodes = [
+  { x: 100/512, y: 100/512, size: 368/512, colorOffset: 0.1 },
+  { x: 350/512, y: 120/512, size: 384/512, colorOffset: 0.3 },
+  { x: 120/512, y: 380/512, size: 352/512, colorOffset: 0.5 },
+  { x: 400/512, y: 380/512, size: 400/512, colorOffset: 0.7 },
+  { x: 256/512, y: 256/512, size: 376/512, colorOffset: 0.9 },
+  { x: 250/512, y: 40/512,  size: 352/512, colorOffset: 0.2 },
+  { x: 40/512,  y: 240/512, size: 368/512, colorOffset: 0.4 },
+  { x: 470/512, y: 250/512, size: 352/512, colorOffset: 0.6 },
+  { x: 260/512, y: 470/512, size: 368/512, colorOffset: 0.8 }
+];
+const chameleonZones = [];
+const dollsData = [];
+
+function generateDollsData() {
+  dollsData.length = 0;
+  let seed = 77777;
+  function seededDollRandom() {
+    const x = Math.sin(seed++) * 10000;
+    return x - Math.floor(x);
+  }
+
+  const pileCenterX = -10.0;
+  const pileCenterZ = 8.0;
+
+  // 결정론적 랜덤으로 5개의 가짜 오각 별 인형 인덱스 선정 (총 110개 중 5개)
+  const fakeFiveIndices = new Set();
+  while (fakeFiveIndices.size < 5) {
+    fakeFiveIndices.add(Math.floor(seededDollRandom() * 110));
+  }
+
+  // 결정론적 랜덤으로 점프하는 인형 5개 인덱스 선정 (110개 중 5개)
+  const jumpIndices = new Set();
+  while (jumpIndices.size < 5) {
+    jumpIndices.add(Math.floor(seededDollRandom() * 110));
+  }
+  
+  // 5개 층(Layer) 정보 정의 - 110개로 쾌적 조율
+  const layers = [
+    { yBase: 0.0, maxR: 8.0, count: 50 },
+    { yBase: 0.55, maxR: 6.2, count: 30 },
+    { yBase: 1.1, maxR: 4.4, count: 15 },
+    { yBase: 1.65, maxR: 2.8, count: 10 },
+    { yBase: 2.2, maxR: 1.2, count: 5 }
+  ];
+
+  let totalIndex = 0;
+  layers.forEach(layer => {
+    const placedInLayer = [];
+    
+    for (let i = 0; i < layer.count; i++) {
+      let found = false;
+      let dx = 0, dz = 0;
+      let scaleX = 0, scaleY = 0, scaleZ = 0;
+      
+      // 위치 탐색 (각 층 내부에서 자연스럽게 분포 및 겹침 체크)
+      for (let attempt = 0; attempt < 50; attempt++) {
+        const angle = seededDollRandom() * Math.PI * 2;
+        const r = seededDollRandom() * layer.maxR;
+        dx = Math.cos(angle) * r;
+        dz = Math.sin(angle) * r;
+
+        // 기계 부품/우주선 파편 크기 다양화 (Scale 다양성 부여)
+        const sX = 0.8 + seededDollRandom() * 0.45;
+        const sY = 0.8 + seededDollRandom() * 0.45;
+        const sZ = 0.7 + seededDollRandom() * 0.35;
+        
+        let overlap = false;
+        for (const placed of placedInLayer) {
+          const distSq = (dx - placed.dx) * (dx - placed.dx) + (dz - placed.dz) * (dz - placed.dz);
+          if (distSq < 0.65 * 0.65) { // 촘촘한 적재 분포 마진
+            overlap = true;
+            break;
+          }
+        }
+        if (!overlap) {
+          scaleX = sX;
+          scaleY = sY;
+          scaleZ = sZ;
+          found = true;
+          break;
+        }
+      }
+
+      if (!found) {
+        const angle = seededDollRandom() * Math.PI * 2;
+        const r = seededDollRandom() * layer.maxR;
+        dx = Math.cos(angle) * r;
+        dz = Math.sin(angle) * r;
+        scaleX = 1.0;
+        scaleY = 1.0;
+        scaleZ = 0.9;
+      }
+
+      placedInLayer.push({ dx, dz });
+
+      const rotX = Math.PI / 2;
+      const rotY = seededDollRandom() * Math.PI * 2;
+      const rotZ = 0;
+      const color = TILE_COLORS[Math.floor(seededDollRandom() * TILE_COLORS.length)];
+
+      // 돔형 경사면 효과: 중심부에 가까울수록 아주 미세한 추가 높이를 더해 경사를 매끄럽게 보정
+      const dist = Math.sqrt(dx * dx + dz * dz);
+      const dy = layer.yBase + Math.max(0, (8.0 - dist) * 0.08) + 0.05;
+
+      dollsData.push({
+        x: pileCenterX + dx,
+        y: dy,
+        z: pileCenterZ + dz,
+        origX: pileCenterX + dx,
+        origY: dy,
+        origZ: pileCenterZ + dz,
+        origRotX: rotX,
+        origRotY: rotY,
+        origRotZ: rotZ,
+        sx: 0.62 * scaleX, // 콜라이더 X 반경 (매끄러운 이동 및 끼임 방지를 위해 0.65 -> 0.62로 살짝 보정)
+        sy: 0.22 * scaleY, // 콜라이더 Y 두께
+        sz: 0.62 * scaleZ, // 콜라이더 Z 반경
+        scaleX: scaleX,
+        scaleY: scaleY,
+        scaleZ: scaleZ,
+        rotX: rotX,
+        rotY: rotY,
+        rotZ: rotZ,
+        color: color,
+        vx: 0,
+        vy: 0, // Y 속도 추가
+        vz: 0,
+        isDynamic: false,
+        isReturning: false,
+        returnTimer: 0,
+        canJump: jumpIndices.has(totalIndex), // 110개 중 정확히 5개의 인형만 점프 허용
+        isFakeFivePoint: fakeFiveIndices.has(totalIndex)
+      });
+
+      totalIndex++;
+    }
+  });
+}
+
+// Call on startup
+generateDollsData();
+
+function isInAnyRoom(x, z) {
+  // Avoid SW Room, NE Room, SE Room, NW Room (boundary is 17.5m)
+  return Math.abs(x) > 17.5 && Math.abs(z) > 17.5;
+}
+
+function generateChameleonZones() {
+  chameleonZones.length = 0;
+  let seed = 54321; // Fixed seed for identical random zones across all connected clients!
+  function seededRandom() {
+    const x = Math.sin(seed++) * 10000;
+    return x - Math.floor(x);
+  }
+  
+  let attempts = 0;
+  while (chameleonZones.length < 1 && attempts < 500) {
+    attempts++;
+    const cx = 10.0 + (seededRandom() * 10.0 - 5.0); // (10.0, -8.0) 기준 ±5m 분산
+    const cz = -8.0 + (seededRandom() * 10.0 - 5.0);
+    const radius = 8.8; // Fixed radius of 8.8 meters for 1.35x expansion
+    
+    // SW Room, NE Room, SE Room, NW Room (boundary is 17.5m) 피하기
+    if (isInAnyRoom(cx, cz)) continue;
+
+    // 중요 오브젝트들과의 거리 측정
+    const distReactor = Math.sqrt(cx * cx + cz * cz);
+    const distDoll = Math.sqrt((cx - (-10.0)) * (cx - (-10.0)) + (cz - 8.0) * (cz - 8.0));
+    const distObsS = Math.sqrt(cx * cx + (cz - (-10.0)) * (cz - (-10.0)));
+    const distObsN = Math.sqrt(cx * cx + (cz - 10.0) * (cz - 10.0));
+    const distPadS = Math.sqrt(cx * cx + (cz - (-7.2)) * (cz - (-7.2)));
+    const distPadN = Math.sqrt(cx * cx + (cz - 7.2) * (cz - 7.2));
+
+    // 겹침 여부 판단 (각각의 임계 거리 이하인 경우 겹침)
+    const overlapsReactor = distReactor < (3.5 + radius);
+    const overlapsDoll = distDoll < (8.0 + radius);
+    const overlapsObsS = distObsS < (4.0 + radius);
+    const overlapsObsN = distObsN < (4.0 + radius);
+    const overlapsPadS = distPadS < (2.5 + radius);
+    const overlapsPadN = distPadN < (2.5 + radius);
+
+    if (!overlapsReactor && !overlapsDoll && !overlapsObsS && !overlapsObsN && !overlapsPadS && !overlapsPadN) {
+      chameleonZones.push({ x: cx, z: cz, r: radius });
+    }
+  }
+}
+
+const generatedHexagons = [];
+
+function generateFloorHexagons() {
+  generatedHexagons.length = 0;
+  if (chameleonZones.length === 0) return;
+  const zone = chameleonZones[0];
+  
+  let seed = 99999;
+  function seededRandomDraw() {
+    const x = Math.sin(seed++) * 10000;
+    return x - Math.floor(x);
+  }
+  
+  const numHexagons = 2400; // High density to ensure absolutely zero black spaces show
+  const hexSize = 0.51; // 1.35x scaled up hexSize (0.38 * 1.35 = 0.513)
+  
+  for (let i = 0; i < numHexagons; i++) {
+    const theta = seededRandomDraw() * Math.PI * 2;
+    // Uniform radial distribution: sqrt(rand) * radius
+    const dist = Math.sqrt(seededRandomDraw()) * (zone.r + hexSize * 0.5);
+    const hx = zone.x + Math.cos(theta) * dist;
+    const hz = zone.z + Math.sin(theta) * dist;
+    const rot = seededRandomDraw() * Math.PI * 2;
+    
+    const colorIndex = Math.floor(seededRandomDraw() * TILE_COLORS.length);
+    const color = TILE_COLORS[colorIndex];
+    
+    generatedHexagons.push({ x: hx, z: hz, r: hexSize, rot: rot, color: color });
+  }
+}
+
+// Generate the single zone and its hexagons immediately on load
+generateChameleonZones();
+generateFloorHexagons();
+
+function isInChameleonZone(x, z) {
+  for (const zone of chameleonZones) {
+    const dx = x - zone.x;
+    const dz = z - zone.z;
+    const dist = Math.sqrt(dx * dx + dz * dz);
+    if (dist < zone.r) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isPointInHexagon(px, pz, hx, hz, R, rot) {
+  const dx = px - hx;
+  const dz = pz - hz;
+  const cos = Math.cos(-rot);
+  const sin = Math.sin(-rot);
+  const qx = dx * cos - dz * sin;
+  const qz = dx * sin + dz * cos;
+  
+  const h = R * Math.sqrt(3) / 2;
+  const ax = Math.abs(qx);
+  const az = Math.abs(qz);
+  if (ax > R || az > h) return false;
+  return (h - az) * R >= ax * h;
+}
+
+function findClosestFlower(worldX, worldZ) {
+  if (!isInChameleonZone(worldX, worldZ)) {
+    return { x: worldX, z: worldZ, color: '#1e1f29' };
+  }
+  
+  // Search from top layer to bottom layer (reverse order)
+  for (let i = generatedHexagons.length - 1; i >= 0; i--) {
+    const hex = generatedHexagons[i];
+    if (isPointInHexagon(worldX, worldZ, hex.x, hex.z, hex.r, hex.rot)) {
+      return { x: hex.x, z: hex.z, color: hex.color };
+    }
+  }
+  
+  // Fallback to simple distance check if slightly outside the hexagon bodies
+  let closestHex = null;
+  let minDistanceSq = Infinity;
+  for (let i = 0; i < generatedHexagons.length; i++) {
+    const hex = generatedHexagons[i];
+    const dx = worldX - hex.x;
+    const dz = worldZ - hex.z;
+    const distSq = dx * dx + dz * dz;
+    if (distSq < minDistanceSq) {
+      minDistanceSq = distSq;
+      closestHex = hex;
+    }
+  }
+  
+  if (closestHex) {
+    return { x: closestHex.x, z: closestHex.z, color: closestHex.color };
+  }
+  return { x: worldX, z: worldZ, color: '#1e1f29' };
+}
+
+function createFlowerFloorTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 2048;
+  canvas.height = 2048;
+  const ctx = canvas.getContext('2d');
+  const S = 2048;
+
+  const zone = chameleonZones[0];
+
+  // Background - Beautiful dark pastel purple base to hide any microscopic gaps
+  ctx.fillStyle = '#4a148c';
+  ctx.fillRect(0, 0, S, S);
+
+  // Hexagon drawing helper - ONLY solid fill color, NO strokes or overlays
+  function drawRotatedHexagon(x, y, size, rotation, color) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(rotation);
+    
+    // Scale up slightly by 1.02 to ensure absolute gapless overlap
+    const drawSize = size * 1.02;
+    ctx.beginPath();
+    for (let i = 0; i < 6; i++) {
+      const angle = (i * Math.PI) / 3;
+      const hx = Math.cos(angle) * drawSize;
+      const hy = Math.sin(angle) * drawSize;
+      if (i === 0) ctx.moveTo(hx, hy);
+      else ctx.lineTo(hx, hy);
+    }
+    ctx.closePath();
+    ctx.fillStyle = color;
+    ctx.fill();
+    
+    ctx.restore();
+  }
+
+  // Draw the generated hexagons in order, mapped exactly to the circular zone bounding box
+  const halfSize = zone.r;
+  const doubleSize = zone.r * 2.0;
+
+  generatedHexagons.forEach(hex => {
+    // Map absolute world coordinate to local canvas space [0, 2048]
+    const px = (hex.x - (zone.x - halfSize)) / doubleSize * S;
+    const py = (hex.z - (zone.z - halfSize)) / doubleSize * S;
+    const pSize = hex.r / doubleSize * S;
+    
+    drawRotatedHexagon(px, py, pSize, hex.rot, hex.color);
+  });
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.minFilter = THREE.LinearMipmapLinearFilter; // Highest quality mipmapping filtering!
+  texture.magFilter = THREE.LinearFilter;
+  texture.generateMipmaps = true;
+  
+  if (renderer) {
+    texture.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  } else {
+    texture.anisotropy = 16;
+  }
+
+  texture.wrapS = THREE.ClampToEdgeWrapping;
+  texture.wrapT = THREE.ClampToEdgeWrapping;
+  return texture;
+}
 
 // Client gameplay vars
 let hunterHp = 100;
@@ -110,8 +487,10 @@ const joystickHandle = document.getElementById('joystick-handle');
 const touchShootBtn = document.getElementById('touch-shoot-btn');
 const touchMorphBtn = document.getElementById('touch-morph-btn');
 const touchStickBtn = null;
+const touchJumpBtn = document.getElementById('touch-jump-btn');
 const touchCrouchBtn = document.getElementById('touch-crouch-btn');
 const touchClimbBtn = document.getElementById('touch-climb-btn');
+const touchDescendBtn = document.getElementById('touch-descend-btn');
 const touchLieBtn = document.getElementById('touch-lie-btn');
 
 const timerVal = document.getElementById('timer-val');
@@ -264,6 +643,228 @@ function createStylizedSpaceTexture() {
   return texture;
 }
 
+// Rebuild colliders lists (collidersList for platform height checks, collidableObjects for horizontal Raycasts)
+function rebuildColliders() {
+  collidersList = [];
+  
+  // SW Room Furniture (Scaled by 1.4x (X/Z) and 1.15x (Y) visually, 100% matching collision boundaries!)
+  collidersList.push({ x: -MAP_BOUNDS + 5.6, y: 0.46, z: MAP_BOUNDS - 5.6, sx: 2.8, sy: 1.12, sz: 1.4, shape: 'box' }); // Desk Top/Legs
+  collidersList.push({ x: -MAP_BOUNDS + 5.6, y: 1.38, z: MAP_BOUNDS - 5.6 - 0.28, sx: 1.12, sy: 0.78, sz: 0.28, shape: 'box' }); // Monitor
+  collidersList.push({ x: -MAP_BOUNDS + 5.6, y: 0.23, z: MAP_BOUNDS - 10.0, sx: 3.36, sy: 0.66, sz: 3.08, shape: 'box' }); // Bed
+  collidersList.push({ x: -MAP_BOUNDS + 5.6, y: 0.575, z: MAP_BOUNDS - 7.7, sx: 0.84, sy: 1.35, sz: 0.84, shape: 'box' }); // Gaming Chair
+  collidersList.push({ x: -MAP_BOUNDS + 16.8, y: 0.8, z: MAP_BOUNDS - 5.6, sx: 1.4, sy: 1.81, sz: 1.4, shape: 'cylinder' }); // Flower Pot
+  collidersList.push({ x: -MAP_BOUNDS + 8.5, y: 4.0, z: MAP_BOUNDS - 0.075, sx: 4.0, sy: 3.0, sz: 0.15, shape: 'box' }); // Huge Picture Frame
+  
+  // NE Room Furniture
+  collidersList.push({ x: MAP_BOUNDS - 8.4, y: 1.61, z: -MAP_BOUNDS + 8.4, sx: 2.52, sy: 3.42, sz: 2.52, shape: 'cylinder' }); // Specimen capsule
+  collidersList.push({ x: MAP_BOUNDS - 12.6, y: 4.025, z: -MAP_BOUNDS + 0.084, sx: 5.6, sy: 2.875, sz: 0.168, shape: 'box' }); // Whiteboard
+  
+  // SE Room Furniture
+  collidersList.push({ x: MAP_BOUNDS - 8.4, y: 0.46, z: MAP_BOUNDS - 7.0, sx: 4.2, sy: 1.12, sz: 1.26, shape: 'box' }); // Sofa
+  collidersList.push({ x: MAP_BOUNDS - 8.4, y: 0.23, z: MAP_BOUNDS - 11.2, sx: 2.24, sy: 0.66, sz: 1.26, shape: 'box' }); // Coffee table
+  
+  // Reactor Core (Central Reactor Core collision boundary)
+  // 1. Central Core Column (Radius 1.6)
+  collidersList.push({ x: 0, y: 4.0, z: 0, sx: 3.2, sy: 8.0, sz: 3.2, shape: 'cylinder' });
+  // 2. Heavy steel ring harnesses (Radius 1.9, height 0.3)
+  collidersList.push({ x: 0, y: 2.2 + 0.125, z: 0, sx: 3.8, sy: 0.3, sz: 3.8, shape: 'cylinder' });
+  collidersList.push({ x: 0, y: 4.0 + 0.125, z: 0, sx: 3.8, sy: 0.3, sz: 3.8, shape: 'cylinder' });
+  collidersList.push({ x: 0, y: 5.8 + 0.125, z: 0, sx: 3.8, sy: 0.3, sz: 3.8, shape: 'cylinder' });
+
+  // Structural Columns on Outer Walls (Columns remain standard wall structure scale)
+  for (let x = -MAP_BOUNDS + 6; x < MAP_BOUNDS; x += 12) {
+    collidersList.push({ x: -MAP_BOUNDS + 0.4, y: 4.0, z: x, sx: 0.8, sy: 8.0, sz: 0.8, shape: 'box' });
+    collidersList.push({ x: MAP_BOUNDS - 0.4, y: 4.0, z: x, sx: 0.8, sy: 8.0, sz: 0.8, shape: 'box' });
+  }
+  
+  // Cockpit Console
+  collidersList.push({ x: 0, y: 0.69, z: -MAP_BOUNDS + 7.0, sx: 8.4, sy: 1.58, sz: 2.1, shape: 'box' });
+  
+  // --- 전망대 타워 충돌체 (Observatory Tower Colliders - South & North 대칭 등록) ---
+  // South Observatory (z = -10.0)
+  collidersList.push({ x: 0, y: 2.5, z: -10.0, sx: 1.0, sy: 5.0, sz: 1.0, shape: 'cylinder' });
+  collidersList.push({ x: 0, y: 5.0, z: -10.0, sx: 5.0, sy: 0.2, sz: 5.0, shape: 'box' });
+  collidersList.push({ x: 0, y: 5.5, z: -12.5, sx: 5.0, sy: 1.0, sz: 0.1, shape: 'box' }); 
+  collidersList.push({ x: 0, y: 5.5, z: -7.5, sx: 5.0, sy: 1.0, sz: 0.1, shape: 'box' });  
+  collidersList.push({ x: -2.5, y: 5.5, z: -10.0, sx: 0.1, sy: 1.0, sz: 5.0, shape: 'box' }); 
+  collidersList.push({ x: 2.5, y: 5.5, z: -10.0, sx: 0.1, sy: 1.0, sz: 5.0, shape: 'box' });  
+
+  // North Observatory (z = 10.0 Symmetric)
+  collidersList.push({ x: 0, y: 2.5, z: 10.0, sx: 1.0, sy: 5.0, sz: 1.0, shape: 'cylinder' });
+  collidersList.push({ x: 0, y: 5.0, z: 10.0, sx: 5.0, sy: 0.2, sz: 5.0, shape: 'box' });
+  collidersList.push({ x: 0, y: 5.5, z: 12.5, sx: 5.0, sy: 1.0, sz: 0.1, shape: 'box' }); 
+  collidersList.push({ x: 0, y: 5.5, z: 7.5, sx: 5.0, sy: 1.0, sz: 0.1, shape: 'box' });  
+  collidersList.push({ x: -2.5, y: 5.5, z: 10.0, sx: 0.1, sy: 1.0, sz: 5.0, shape: 'box' }); 
+  collidersList.push({ x: 2.5, y: 5.5, z: 10.0, sx: 0.1, sy: 1.0, sz: 5.0, shape: 'box' });
+  
+  // SW Room Walls
+  collidersList.push({ x: -MAP_BOUNDS + 3, y: 4.0, z: MAP_BOUNDS - 14, sx: 6, sy: 8.0, sz: 0.4, shape: 'box' });
+  collidersList.push({ x: -MAP_BOUNDS + 13, y: 4.0, z: MAP_BOUNDS - 14, sx: 6, sy: 8.0, sz: 0.4, shape: 'box' });
+  collidersList.push({ x: -MAP_BOUNDS + 16, y: 4.0, z: MAP_BOUNDS - 7, sx: 0.4, sy: 8.0, sz: 14, shape: 'box' });
+  if (roomDoorA) {
+    collidersList.push({ x: roomDoorA.position.x, y: 3.5, z: MAP_BOUNDS - 14, sx: 4.2, sy: 7.0, sz: 0.25, shape: 'box', isDoor: true, doorName: 'A' });
+  }
+
+  // NE Room Walls
+  collidersList.push({ x: MAP_BOUNDS - 3, y: 4.0, z: -MAP_BOUNDS + 14, sx: 6, sy: 8.0, sz: 0.4, shape: 'box' });
+  collidersList.push({ x: MAP_BOUNDS - 13, y: 4.0, z: -MAP_BOUNDS + 14, sx: 6, sy: 8.0, sz: 0.4, shape: 'box' });
+  collidersList.push({ x: MAP_BOUNDS - 16, y: 4.0, z: -MAP_BOUNDS + 7, sx: 0.4, sy: 8.0, sz: 14, shape: 'box' });
+  if (roomDoorB) {
+    collidersList.push({ x: roomDoorB.position.x, y: 3.5, z: -MAP_BOUNDS + 14, sx: 4.2, sy: 7.0, sz: 0.25, shape: 'box', isDoor: true, doorName: 'B' });
+  }
+
+  // SE Room Walls
+  collidersList.push({ x: MAP_BOUNDS - 3, y: 4.0, z: MAP_BOUNDS - 14, sx: 6, sy: 8.0, sz: 0.4, shape: 'box' });
+  collidersList.push({ x: MAP_BOUNDS - 13, y: 4.0, z: MAP_BOUNDS - 14, sx: 6, sy: 8.0, sz: 0.4, shape: 'box' });
+  collidersList.push({ x: MAP_BOUNDS - 16, y: 4.0, z: MAP_BOUNDS - 7, sx: 0.4, sy: 8.0, sz: 14, shape: 'box' });
+  if (roomDoorC) {
+    collidersList.push({ x: roomDoorC.position.x, y: 3.5, z: MAP_BOUNDS - 14, sx: 4.2, sy: 7.0, sz: 0.25, shape: 'box', isDoor: true, doorName: 'C' });
+  }
+
+  // Add dynamic props to collidersList
+  clientPropsData.forEach(prop => {
+    // 3단 복층 은신 구조물(multi_tier_platform)의 딛기 충돌체 분할 등록 (초기화 누락 방지!)
+    if (prop.name === 'multi_tier_platform') {
+      const wsx = prop.sx * 1.4;
+      const wsz = prop.sz * 1.4;
+      const worldX = prop.x;
+      const worldZ = prop.z;
+
+      if (typeof collidersList !== 'undefined' && collidersList) {
+        collidersList.push({
+          x: worldX,
+          y: 0.23,
+          z: worldZ,
+          sx: wsx,
+          sy: 0.46,
+          sz: wsz,
+          shape: 'box'
+        });
+        collidersList.push({
+          x: worldX,
+          y: 0.8,
+          z: worldZ,
+          sx: wsx * 0.66,
+          sy: 0.69,
+          sz: wsz * 0.66,
+          shape: 'box'
+        });
+        collidersList.push({
+          x: worldX,
+          y: 1.5,
+          z: worldZ,
+          sx: wsx * 0.33,
+          sy: 0.69,
+          sz: wsz * 0.33,
+          shape: 'box'
+        });
+      }
+      return;
+    }
+
+    let shape = 'box';
+    if (prop.name === 'oxygen_tank' || prop.name === 'hazmat_barrel' || prop.name === 'warning_light' || prop.name === 'hydroponic_pod') {
+      shape = 'cylinder';
+    }
+    const wsx = prop.sx * 1.4;
+    const wsy = prop.sy * 1.15;
+    const wsz = prop.sz * 1.4;
+    
+    collidersList.push({
+      x: prop.x,
+      y: wsy / 2,
+      z: prop.z,
+      sx: wsx,
+      sy: wsy,
+      sz: wsz,
+      shape: shape
+    });
+  });
+
+  // 6대 유명 명화 대형 액자 충돌체 등록 (벽 뚫림 방지)
+  const painters = ['gogh', 'munch', 'mondrian', 'monet', 'klimt', 'davinci'];
+  const paintingSpawns = [
+    { x: -14.0, y: 4.0, z: -MAP_BOUNDS + 0.08, rotY: 0, painter: painters[0] }, // 북벽 좌
+    { x: 14.0, y: 4.0, z: -MAP_BOUNDS + 0.08, rotY: 0, painter: painters[1] },  // 북벽 우
+    { x: 0, y: 4.0, z: MAP_BOUNDS - 0.08, rotY: Math.PI, painter: painters[2] },  // 남벽 중앙
+    { x: MAP_BOUNDS - 0.08, y: 4.0, z: -12.0, rotY: -Math.PI / 2, painter: painters[3] }, // 동벽 북부
+    { x: MAP_BOUNDS - 0.08, y: 4.0, z: 12.0, rotY: -Math.PI / 2, painter: painters[4] },  // 동벽 남부
+    { x: -MAP_BOUNDS + 0.08, y: 4.0, z: 0, rotY: Math.PI / 2, painter: painters[5] }    // 서벽 중앙
+  ];
+
+  paintingSpawns.forEach(spawn => {
+    const isRotated = (Math.abs(spawn.rotY - Math.PI/2) < 0.1 || Math.abs(spawn.rotY + Math.PI/2) < 0.1);
+    collidersList.push({
+      x: spawn.x,
+      y: spawn.y,
+      z: spawn.z,
+      sx: isRotated ? 0.22 : 4.8, // 프레임보다 아주 약간 살짝 두껍게 가드를 얹어 뚫림 원천 차단
+      sy: 3.8,
+      sz: isRotated ? 4.8 : 0.22,
+      shape: 'box'
+    });
+  });
+  
+  // Add Doll Zone stacked robot doll colliders
+  dollsData.forEach(d => {
+    collidersList.push({
+      x: d.x,
+      y: d.y + d.sy / 2,
+      z: d.z,
+      sx: d.sx,
+      sy: d.sy,
+      sz: d.sz,
+      shape: 'box',
+      dollData: d
+    });
+  });
+
+  // Recompile collidableObjects using low-poly proxy shapes (AABB Collision)
+  collidableObjects = [];
+
+  // Remove old collisionGroup from scene
+  if (collisionGroup) {
+    scene.remove(collisionGroup);
+  }
+  collisionGroup = new THREE.Group();
+  scene.add(collisionGroup);
+
+  const collMat = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0 });
+
+  // Generate simple collision proxy meshes for each static item in collidersList
+  collidersList.forEach(c => {
+    if (c.isDoor) return; // Doors are added dynamically below to support correct animations
+
+    let geom;
+    if (c.shape === 'cylinder') {
+      geom = new THREE.CylinderGeometry(c.sx / 2, c.sx / 2, c.sy, 8);
+    } else {
+      geom = new THREE.BoxGeometry(c.sx, c.sy, c.sz);
+    }
+    const mesh = new THREE.Mesh(geom, collMat);
+    mesh.position.set(c.x, c.y, c.z);
+    mesh.updateMatrixWorld(true);
+    
+    collisionGroup.add(mesh);
+    collidableObjects.push(mesh);
+
+    if (c.dollData) {
+      c.dollData.colliderMesh = mesh;
+    }
+  });
+
+  // Add animated sliding doors directly to collidableObjects so they move correctly
+  if (roomDoorA) collidableObjects.push(roomDoorA);
+  if (roomDoorB) collidableObjects.push(roomDoorB);
+  if (roomDoorC) collidableObjects.push(roomDoorC);
+
+  // Add Chameleon Zone Garden RUG directly to collidableObjects so characters can step on it
+  const gardenRug = scene.getObjectByName('chameleon_zone_garden');
+  if (gardenRug) {
+    collidableObjects.push(gardenRug);
+  }
+}
+
 function init() {
   isTouchDevice = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0);
 
@@ -281,43 +882,60 @@ function init() {
   camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.1, 1000);
   pitchObject.add(camera);
 
+  // Audio Listener for 3D Spatial Sound
+  audioListener = new THREE.AudioListener();
+  camera.add(audioListener);
+
   // 3. Renderer
   renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   canvasContainer.appendChild(renderer.domElement);
 
-  // 4. Bright, Soft Stylized Lighting (High ambient, low contrast shadows)
-  const ambientLight = new THREE.AmbientLight(0xffffff, 0.88); // Raised ambient for cartoon visibility
+  const ambientLight = new THREE.AmbientLight(0xffffff, 1.2); // Raised ambient for cartoon visibility
   scene.add(ambientLight);
 
-  const dirLight = new THREE.DirectionalLight(0xffffff, 0.8); 
+  const dirLight = new THREE.DirectionalLight(0xffffff, 0.3); 
   dirLight.position.set(10, 45, 10);
   dirLight.castShadow = true;
   dirLight.shadow.mapSize.width = 1024;
   dirLight.shadow.mapSize.height = 1024;
   scene.add(dirLight);
 
-  const hemiLight = new THREE.HemisphereLight(0xe3f2fd, 0x11121c, 0.48);
+  const hemiLight = new THREE.HemisphereLight(0xe3f2fd, 0x11121c, 0.1);
   hemiLight.position.set(0, 50, 0);
   scene.add(hemiLight);
 
   // 5. Draw Spaceship environment & Landmarks
   createSpaceshipEnvironment();
+  createWallLightStrips();
+  createFamousPaintings();
+  rebuildColliders();
 
   // 6. Bind Listeners
   window.addEventListener('resize', onWindowResize);
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('keyup', (e) => { 
     keysPressed[e.code] = false; 
-    if (e.code === 'Space') {
+    if (e.code === 'KeyF') {
       isClimbing = false;
+      if (touchClimbBtn) touchClimbBtn.classList.remove('active-touch-climb');
     }
     if (e.code === 'KeyC') {
       isDescending = false;
     }
   });
+
+  window.addEventListener('blur', () => {
+    keysPressed = {};
+    isJoyActive = false;
+    joyMoveVector = { x: 0, y: 0 };
+    isClimbing = false;
+    isDescending = false;
+  });
+  
   
   canvasContainer.addEventListener('mousedown', onCanvasMouseDown);
   window.addEventListener('mousemove', onCanvasMouseMove);
@@ -346,6 +964,14 @@ function init() {
       socket.emit('select_role', { preferredRole: 'HUNTER' });
     }
   });
+
+  if (touchTauntBtn) {
+    touchTauntBtn.addEventListener('click', () => {
+      if (gameState === 'PLAYING' && myRole === 'CHAMELEON' && !isDead) {
+        socket.emit('taunt', { x: physicsPos.x, y: physicsPos.y, z: physicsPos.z });
+      }
+    });
+  }
 
   // Connect socket immediately to listen for room list
   connectSocketToServer();
@@ -401,6 +1027,7 @@ function init() {
   }
 
   lobbyBtn.addEventListener('click', () => {
+    isGameFrozen = false; // Freeze 해제
     gameoverScreen.classList.add('hidden');
     startScreen.classList.remove('hidden');
     roomSelectView.classList.add('hidden');
@@ -425,27 +1052,47 @@ function init() {
 
 /// Generate Spaceship Environment (Industrial Design & High-tech Devices)
 function createSpaceshipEnvironment() {
-  // 1. Metal Grating Floor
+  // 1. Pastel Mint Floor (Base spaceship floor with bright pastel tone)
   const floorGeo = new THREE.BoxGeometry(GRID_SIZE * TILE_SIZE, 0.5, GRID_SIZE * TILE_SIZE);
-  texFloorColor.repeat.set(16, 16);
-  const floorMat = new THREE.MeshStandardMaterial({
-    map: texFloorColor,
-    roughness: 0.5,
-    metalness: 0.65
+  const floorMat = new THREE.MeshBasicMaterial({
+    color: 0x7e57c2 // Deep Lavender (BasicMaterial to prevent washout)
   });
   const floor = new THREE.Mesh(floorGeo, floorMat);
   floor.position.y = -0.25;
+  floor.name = 'floor_mesh';
   floor.receiveShadow = true;
   scene.add(floor);
 
-  // Ceilings (Steel grating texture)
+  // 1.5. Elevated Chameleon Zone garden circular RUG overlay mesh
+  if (chameleonZones.length > 0) {
+    const zone = chameleonZones[0];
+    const gardenGeo = new THREE.CylinderGeometry(zone.r, zone.r, 0.12, 64);
+    const flowerFloorTex = createFlowerFloorTexture();
+    const gardenMat = new THREE.MeshStandardMaterial({
+      map: flowerFloorTex,
+      roughness: 0.9,
+      metalness: 0.02
+    });
+    const gardenMesh = new THREE.Mesh(gardenGeo, gardenMat);
+    gardenMesh.position.set(zone.x, 0.06, zone.z); // Elevated as rug (y=0.06)
+    gardenMesh.name = 'chameleon_zone_garden';
+    scene.add(gardenMesh);
+  }
+
+  // Ceilings (Deep Lavender StandardMaterial)
   const ceilGeo = new THREE.BoxGeometry(GRID_SIZE * TILE_SIZE, 0.5, GRID_SIZE * TILE_SIZE);
-  const ceiling = new THREE.Mesh(ceilGeo, floorMat);
+  const ceilMat = new THREE.MeshStandardMaterial({
+    color: 0x7e57c2,
+    roughness: 0.8,
+    metalness: 0.02
+  });
+  const ceiling = new THREE.Mesh(ceilGeo, ceilMat);
   ceiling.position.y = 8.25; 
+  ceiling.name = 'ceiling_mesh';
   scene.add(ceiling);
 
   // 2. Structural Girders / H-Beams with Bolt Highlights
-  const beamMat = new THREE.MeshStandardMaterial({ color: 0x37474f, metalness: 0.8, roughness: 0.3 });
+  const beamMat = new THREE.MeshStandardMaterial({ color: 0x4527a0, metalness: 0.2, roughness: 0.5 });
   
   for (let z = -MAP_BOUNDS + 8; z < MAP_BOUNDS; z += 8) {
     const beam = new THREE.Mesh(new THREE.BoxGeometry(GRID_SIZE * TILE_SIZE, 0.35, 0.35), beamMat);
@@ -478,11 +1125,10 @@ function createSpaceshipEnvironment() {
 
   // 3. Metallic Wall Panels with Procedural Bolts
   const wallGeoN = new THREE.BoxGeometry(GRID_SIZE * TILE_SIZE + 1, 8, 1);
-  texWallColor.repeat.set(16, 2);
   const wallMat = new THREE.MeshStandardMaterial({
-    map: texWallColor,
-    metalness: 0.5,
-    roughness: 0.35
+    color: 0x7e57c2, // Deep Lavender (Same as Ceiling)
+    metalness: 0.05,
+    roughness: 0.9
   });
   
   // North Wall
@@ -522,30 +1168,6 @@ function createSpaceshipEnvironment() {
   const wallW = new THREE.Mesh(wallGeoE, wallMat);
   wallW.position.set(-MAP_BOUNDS - 0.5, 4, 0);
   scene.add(wallW);
-
-  // 4. Industrial Piping harness lines with Wall Brackets
-  const pipeMatOrange = new THREE.MeshStandardMaterial({ color: 0xe65100, metalness: 0.7, roughness: 0.2 }); 
-  const pipeMatWhite = new THREE.MeshStandardMaterial({ color: 0xe0e0e0, metalness: 0.7, roughness: 0.2 });
-  const pipeGeo = new THREE.CylinderGeometry(0.12, 0.12, GRID_SIZE * TILE_SIZE, 12);
-  
-  const pipeW1 = new THREE.Mesh(pipeGeo, pipeMatOrange);
-  pipeW1.rotation.x = Math.PI / 2;
-  pipeW1.position.set(-MAP_BOUNDS + 0.6, 6.0, 0);
-  scene.add(pipeW1);
-
-  const pipeW2 = new THREE.Mesh(pipeGeo, pipeMatWhite);
-  pipeW2.rotation.x = Math.PI / 2;
-  pipeW2.position.set(-MAP_BOUNDS + 0.76, 6.2, 0);
-  scene.add(pipeW2);
-
-  // Wall Piping Harness Clamps
-  const bracketGeo = new THREE.BoxGeometry(0.3, 0.3, 0.6);
-  const bracketMat = new THREE.MeshStandardMaterial({ color: 0x212121 });
-  for (let z = -MAP_BOUNDS + 10; z < MAP_BOUNDS; z += 12) {
-    const bracket = new THREE.Mesh(bracketGeo, bracketMat);
-    bracket.position.set(-MAP_BOUNDS + 0.65, 6.1, z);
-    scene.add(bracket);
-  }
 
   // 5. Space visuals outside window
   spaceNebulaMesh = new THREE.Mesh(
@@ -650,6 +1272,9 @@ function createSpaceshipEnvironment() {
   deskGroup.add(monitorGlow);
   deskGroup.position.set(-MAP_BOUNDS + 5.6, 0, MAP_BOUNDS - 5.6);
   deskGroup.scale.set(1.4, 1.15, 1.4);
+  deskGroup.updateMatrixWorld(true);
+  const deskBbox = new THREE.Box3().setFromObject(deskGroup);
+  deskGroup.position.y = -deskBbox.min.y;
   scene.add(deskGroup);
 
   const chairGroup = new THREE.Group();
@@ -664,6 +1289,9 @@ function createSpaceshipEnvironment() {
   chairGroup.add(chairLeg);
   chairGroup.position.set(-MAP_BOUNDS + 5.6, 0, MAP_BOUNDS - 7.7);
   chairGroup.scale.set(1.4, 1.15, 1.4);
+  chairGroup.updateMatrixWorld(true);
+  const chairBbox = new THREE.Box3().setFromObject(chairGroup);
+  chairGroup.position.y = -chairBbox.min.y;
   scene.add(chairGroup);
 
   const bedGroup = new THREE.Group();
@@ -681,15 +1309,18 @@ function createSpaceshipEnvironment() {
     pillow.position.set(-0.8, 0.65, bz);
     bedGroup.add(pillow);
   });
-  bedGroup.position.set(-MAP_BOUNDS + 5.6, 0, MAP_BOUNDS - 14.0);
+  bedGroup.position.set(-MAP_BOUNDS + 5.6, 0, MAP_BOUNDS - 10.0);
   bedGroup.scale.set(1.4, 1.15, 1.4);
+  bedGroup.updateMatrixWorld(true);
+  const bedBbox = new THREE.Box3().setFromObject(bedGroup);
+  bedGroup.position.y = -bedBbox.min.y;
   scene.add(bedGroup);
 
   const hugeFrame = new THREE.Mesh(
     new THREE.BoxGeometry(4.0, 3.0, 0.15),
     new THREE.MeshStandardMaterial({ color: 0x111111, roughness: 0.5 })
   );
-  hugeFrame.position.set(-MAP_BOUNDS + 8.5, 4.0, MAP_BOUNDS - 0.9);
+  hugeFrame.position.set(-MAP_BOUNDS + 8.5, 4.0, MAP_BOUNDS - 0.075);
   scene.add(hugeFrame);
   
   const canvasPic = document.createElement('canvas');
@@ -710,7 +1341,8 @@ function createSpaceshipEnvironment() {
     new THREE.PlaneGeometry(3.8, 2.8),
     new THREE.MeshBasicMaterial({ map: picTex, side: THREE.DoubleSide })
   );
-  bigArt.position.set(-MAP_BOUNDS + 8.5, 4.0, MAP_BOUNDS - 0.81);
+  bigArt.position.set(-MAP_BOUNDS + 8.5, 4.0, MAP_BOUNDS - 0.16);
+  bigArt.rotation.y = Math.PI; // Face the room (North)
   scene.add(bigArt);
 
   const potGroup = new THREE.Group();
@@ -729,6 +1361,9 @@ function createSpaceshipEnvironment() {
   }
   potGroup.position.set(-MAP_BOUNDS + 16.8, 0, MAP_BOUNDS - 5.6);
   potGroup.scale.set(1.4, 1.15, 1.4);
+  potGroup.updateMatrixWorld(true);
+  const potBbox = new THREE.Box3().setFromObject(potGroup);
+  potGroup.position.y = -potBbox.min.y;
   scene.add(potGroup);
 
   // 10. ROOM B: North-East Research Lab (x: 18 to 34, z: -34 to -18)
@@ -769,15 +1404,21 @@ function createSpaceshipEnvironment() {
   capsuleGroup.add(coreSpecimen);
   capsuleGroup.position.set(MAP_BOUNDS - 8.4, 0, -MAP_BOUNDS + 8.4);
   capsuleGroup.scale.set(1.4, 1.15, 1.4);
+  capsuleGroup.updateMatrixWorld(true);
+  const capsuleBbox = new THREE.Box3().setFromObject(capsuleGroup);
+  capsuleGroup.position.y = -capsuleBbox.min.y;
   scene.add(capsuleGroup);
 
-  // Large Whiteboard / Research Chart Board
+  // Large Whiteboard / Research Chart Board (Mounted flush to wall, no gaps, faces the room)
   const whiteboard = new THREE.Mesh(new THREE.BoxGeometry(4.0, 2.5, 0.12), new THREE.MeshStandardMaterial({ color: 0xeeeeee, roughness: 0.9 }));
-  whiteboard.position.set(MAP_BOUNDS - 12.6, 4.025, -MAP_BOUNDS + 1.26);
+  whiteboard.position.set(MAP_BOUNDS - 12.6, 4.025, -MAP_BOUNDS + 0.084);
   whiteboard.scale.set(1.4, 1.15, 1.4);
   scene.add(whiteboard);
-  const boardContent = new THREE.Mesh(new THREE.PlaneGeometry(3.8, 2.3), new THREE.MeshBasicMaterial({ color: 0x1a237e, transparent: true, opacity: 0.85 }));
-  boardContent.position.set(MAP_BOUNDS - 12.6, 4.025, -MAP_BOUNDS + 1.36);
+  const boardContent = new THREE.Mesh(
+    new THREE.PlaneGeometry(3.8, 2.3),
+    new THREE.MeshBasicMaterial({ color: 0x1a237e, transparent: true, opacity: 0.85, side: THREE.DoubleSide })
+  );
+  boardContent.position.set(MAP_BOUNDS - 12.6, 4.025, -MAP_BOUNDS + 0.178);
   boardContent.scale.set(1.4, 1.15, 1.4);
   scene.add(boardContent);
 
@@ -820,6 +1461,9 @@ function createSpaceshipEnvironment() {
   sofaGroup.add(armR);
   sofaGroup.position.set(MAP_BOUNDS - 8.4, 0, MAP_BOUNDS - 7.0);
   sofaGroup.scale.set(1.4, 1.15, 1.4);
+  sofaGroup.updateMatrixWorld(true);
+  const sofaBbox = new THREE.Box3().setFromObject(sofaGroup);
+  sofaGroup.position.y = -sofaBbox.min.y;
   scene.add(sofaGroup);
 
   // Lounge Coffee Table
@@ -833,6 +1477,9 @@ function createSpaceshipEnvironment() {
   scene.add(tableLeg);
 
   reactorCoreMesh.position.set(0, 0, 0);
+  reactorCoreMesh.updateMatrixWorld(true);
+  const reactorBbox = new THREE.Box3().setFromObject(reactorCoreMesh);
+  reactorCoreMesh.position.y = -reactorBbox.min.y;
   scene.add(reactorCoreMesh);
 
   // 7. Command Deck Central Console
@@ -886,12 +1533,221 @@ function createSpaceshipEnvironment() {
   ventW.rotation.y = Math.PI / 2;
   scene.add(ventW);
   vents.push(ventW);
-
   const ventE = new THREE.Mesh(ventGeo, ventMat);
   ventE.position.set(MAP_BOUNDS - 0.1, 0.75, 0);
   ventE.rotation.y = Math.PI / 2;
   scene.add(ventE);
   vents.push(ventE);
+
+  // 9. Pile of humanoid robot dolls (Doll Zone Cluster)
+  const dollGroup = new THREE.Group();
+  dollGroup.name = 'doll_zone_cluster';
+  
+  dollsData.forEach(d => {
+    let doll;
+    if (d.isFakeFivePoint) {
+      // 플레이어 캐릭터와 완전히 똑같은 외형의 오각형 가짜 인형 생성
+      doll = buildPlayerModel('default', d.color);
+      const starBody = doll.getObjectByName('star_body');
+      if (starBody) {
+        starBody.position.y = 0; // 지면 완전 밀착용 오프셋 해제
+      }
+    } else {
+      doll = buildRobotDoll(d.color, d.scaleX, d.scaleY, d.scaleZ);
+    }
+
+    doll.position.set(d.x, d.y, d.z);
+    doll.rotation.set(d.rotX, d.rotY, d.rotZ);
+    dollGroup.add(doll);
+    d.visualMesh = doll; // Store visual mesh reference
+  });
+  scene.add(dollGroup);
+
+  // 10. Observatory Tower & Bounce Pad
+  // 10. Observatory Tower (South: z = -10.0, North: z = 10.0 대칭 스폰)
+  const towerGroup = new THREE.Group();
+  towerGroup.name = 'observatory_tower';
+
+  // Tower Base / Column Material
+  const columnGeo = new THREE.CylinderGeometry(0.5, 0.5, 5.0, 16);
+  const columnMat = new THREE.MeshStandardMaterial({
+    color: 0x1e272c,
+    roughness: 0.4,
+    metalness: 0.8
+  });
+  
+  // South Column
+  const columnS = new THREE.Mesh(columnGeo, columnMat);
+  columnS.position.set(0, 2.5, -10.0);
+  columnS.castShadow = true;
+  columnS.receiveShadow = true;
+  towerGroup.add(columnS);
+
+  // North Column (Symmetric)
+  const columnN = new THREE.Mesh(columnGeo, columnMat);
+  columnN.position.set(0, 2.5, 10.0);
+  columnN.castShadow = true;
+  columnN.receiveShadow = true;
+  towerGroup.add(columnN);
+
+  // Platform Material
+  const platformGeo = new THREE.CylinderGeometry(2.5, 2.5, 0.2, 32);
+  const platformMat = new THREE.MeshStandardMaterial({
+    color: 0x2d3846,
+    roughness: 0.1,
+    metalness: 0.9
+  });
+  
+  // South Platform
+  const platformS = new THREE.Mesh(platformGeo, platformMat);
+  platformS.position.set(0, 5.0, -10.0);
+  platformS.receiveShadow = true;
+  platformS.castShadow = true;
+  towerGroup.add(platformS);
+
+  // North Platform (Symmetric)
+  const platformN = new THREE.Mesh(platformGeo, platformMat);
+  platformN.position.set(0, 5.0, 10.0);
+  platformN.receiveShadow = true;
+  platformN.castShadow = true;
+  towerGroup.add(platformN);
+
+  // Platform Rim Neon Ring Material
+  const neonRingGeo = new THREE.TorusGeometry(2.5, 0.05, 8, 32);
+  const neonRingMat = new THREE.MeshBasicMaterial({
+    color: 0x00f0ff,
+    transparent: true,
+    opacity: 0.8
+  });
+  
+  // South Neon Ring
+  const neonRingS = new THREE.Mesh(neonRingGeo, neonRingMat);
+  neonRingS.position.set(0, 5.1, -10.0);
+  neonRingS.rotation.x = Math.PI / 2;
+  towerGroup.add(neonRingS);
+
+  // North Neon Ring (Symmetric)
+  const neonRingN = new THREE.Mesh(neonRingGeo, neonRingMat);
+  neonRingN.position.set(0, 5.1, 10.0);
+  neonRingN.rotation.x = Math.PI / 2;
+  towerGroup.add(neonRingN);
+
+  // Railing Group
+  const railingGroup = new THREE.Group();
+  
+  const railingPostGeo = new THREE.CylinderGeometry(0.04, 0.04, 1.0, 8);
+  const railingPostMat = new THREE.MeshStandardMaterial({
+    color: 0x546e7a,
+    roughness: 0.2,
+    metalness: 0.8
+  });
+
+  const handrailGeo = new THREE.TorusGeometry(2.48, 0.05, 8, 32);
+  const handrailMat = new THREE.MeshBasicMaterial({
+    color: 0x00f0ff,
+    transparent: true,
+    opacity: 0.45
+  });
+  
+  // South Handrail
+  const handrailS = new THREE.Mesh(handrailGeo, handrailMat);
+  handrailS.position.set(0, 6.0, -10.0);
+  handrailS.rotation.x = Math.PI / 2;
+  railingGroup.add(handrailS);
+
+  // North Handrail (Symmetric)
+  const handrailN = new THREE.Mesh(handrailGeo, handrailMat);
+  handrailN.position.set(0, 6.0, 10.0);
+  handrailN.rotation.x = Math.PI / 2;
+  railingGroup.add(handrailN);
+
+  // South posts
+  for (let i = 0; i < 8; i++) {
+    const angle = (i * Math.PI * 2) / 8;
+    const px = Math.cos(angle) * 2.48;
+    const pz = Math.sin(angle) * 2.48 - 10.0;
+    
+    const post = new THREE.Mesh(railingPostGeo, railingPostMat);
+    post.position.set(px, 5.5, pz);
+    post.castShadow = true;
+    railingGroup.add(post);
+  }
+
+  // North posts (Symmetric)
+  for (let i = 0; i < 8; i++) {
+    const angle = (i * Math.PI * 2) / 8;
+    const px = Math.cos(angle) * 2.48;
+    const pz = Math.sin(angle) * 2.48 + 10.0;
+    
+    const post = new THREE.Mesh(railingPostGeo, railingPostMat);
+    post.position.set(px, 5.5, pz);
+    post.castShadow = true;
+    railingGroup.add(post);
+  }
+  
+  towerGroup.add(railingGroup);
+  scene.add(towerGroup);
+
+  // 11. Bounce Pad (South Pad: z = -7.2, North Pad: z = 7.2 대칭 배치)
+  const padGroup = new THREE.Group();
+  padGroup.name = 'bounce_pad';
+
+  const padBaseGeo = new THREE.CylinderGeometry(1.0, 1.1, 0.08, 16);
+  const padBaseMat = new THREE.MeshStandardMaterial({
+    color: 0x37474f,
+    roughness: 0.5,
+    metalness: 0.7
+  });
+  
+  // South Base
+  const padBaseS = new THREE.Mesh(padBaseGeo, padBaseMat);
+  padBaseS.position.set(0, 0.04, -7.2);
+  padBaseS.receiveShadow = true;
+  padGroup.add(padBaseS);
+
+  // North Base (Symmetric)
+  const padBaseN = new THREE.Mesh(padBaseGeo, padBaseMat);
+  padBaseN.position.set(0, 0.04, 7.2);
+  padBaseN.receiveShadow = true;
+  padGroup.add(padBaseN);
+
+  const padCoreGeo = new THREE.CylinderGeometry(0.8, 0.8, 0.04, 16);
+  const padCoreMat = new THREE.MeshBasicMaterial({
+    color: 0xffea00,
+    transparent: true,
+    opacity: 0.85
+  });
+  
+  // South Core
+  const padCoreS = new THREE.Mesh(padCoreGeo, padCoreMat);
+  padCoreS.position.set(0, 0.08, -7.2);
+  padGroup.add(padCoreS);
+
+  // North Core (Symmetric)
+  const padCoreN = new THREE.Mesh(padCoreGeo, padCoreMat);
+  padCoreN.position.set(0, 0.08, 7.2);
+  padGroup.add(padCoreN);
+
+  const padRingGeo = new THREE.TorusGeometry(0.8, 0.04, 8, 24);
+  const padRingMat = new THREE.MeshBasicMaterial({
+    color: 0x39ff14,
+    transparent: true,
+    opacity: 0.9
+  });
+  
+  // South Ring
+  const padRingS = new THREE.Mesh(padRingGeo, padRingMat);
+  padRingS.position.set(0, 0.09, -7.2);
+  padRingS.rotation.x = Math.PI / 2;
+  padGroup.add(padRingS);
+
+  // North Ring (Symmetric)
+  const padRingN = new THREE.Mesh(padRingGeo, padRingMat);
+  padRingN.position.set(0, 0.09, 7.2);
+  padRingN.rotation.x = Math.PI / 2;
+  padGroup.add(padRingN);
+
+  scene.add(padGroup);
 }
 
 // Build spaceship props (Detailed high-quality 3D sci-fi models)
@@ -899,6 +1755,16 @@ function buildProps(propsData) {
   clientPropsData = propsData; // Sync colliders data with visual models
   propsList.forEach(p => scene.remove(p));
   propsList = [];
+
+  // Compute door bounding boxes in world space for collision verification
+  const doorBoxes = [];
+  [roomDoorA, roomDoorB, roomDoorC].forEach(door => {
+    if (door) {
+      door.geometry.computeBoundingBox();
+      const doorBox = new THREE.Box3().setFromObject(door);
+      doorBoxes.push(doorBox);
+    }
+  });
 
   const cabinetFrameMat = new THREE.MeshStandardMaterial({ color: 0x2c3e50, metalness: 0.8, roughness: 0.3 });
   const latchMat = new THREE.MeshStandardMaterial({ color: 0xb0bec5, metalness: 0.9, roughness: 0.1 });
@@ -909,7 +1775,7 @@ function buildProps(propsData) {
   const hazardousYellow = new THREE.MeshStandardMaterial({ color: 0xffd54f, roughness: 0.5 });
   const glassMat = new THREE.MeshPhysicalMaterial({ color: 0x80deea, transparent: true, opacity: 0.25, transmission: 0.9, roughness: 0.1 });
 
-  propsData.forEach((prop) => {
+  propsData.forEach((prop, idx) => {
     let propGroup = new THREE.Group();
     propGroup.userData = prop;
 
@@ -993,8 +1859,7 @@ function buildProps(propsData) {
       const blade2 = blade1.clone();
       blade2.rotation.z = Math.PI / 2;
       bladeGroup.add(blade2);
-      
-      bladeGroup.position.z = 0.02;
+      bladeGroup.position.z = prop.sz / 2 + 0.01; // Position on outer face of frame with safety margin
       bladeGroup.name = "fan_blades";
       propGroup.add(bladeGroup);
     }
@@ -1129,10 +1994,184 @@ function buildProps(propsData) {
       bulb.position.y = 0.14;
       propGroup.add(bulb);
     }
+    // 12. Toy Block (레고 블록)
+    else if (prop.name === 'toy_block') {
+      const blockMat = new THREE.MeshStandardMaterial({ map: getPatternedTexture(prop.color, idx), roughness: 0.2, metalness: 0.1 });
+      const body = new THREE.Mesh(new THREE.BoxGeometry(prop.sx, prop.sy - 0.2, prop.sz), blockMat);
+      body.position.y = (prop.sy - 0.2) / 2 - prop.sy / 2;
+      propGroup.add(body);
 
-    propGroup.position.set(prop.x, prop.y * 1.15, prop.z);
+      const studGeo = new THREE.CylinderGeometry(0.18, 0.18, 0.2, 12);
+      const studOffsets = [
+        [-0.35, -0.22], [0.35, -0.22],
+        [-0.35, 0.22], [0.35, 0.22]
+      ];
+      studOffsets.forEach(([ox, oz]) => {
+        const stud = new THREE.Mesh(studGeo, blockMat);
+        stud.position.set(ox, prop.sy / 2 - 0.1, oz);
+        propGroup.add(stud);
+      });
+    }
+    // 13. Toy Dice (주사위)
+    else if (prop.name === 'toy_dice') {
+      const diceMat = new THREE.MeshStandardMaterial({ map: getPatternedTexture(prop.color, idx), roughness: 0.3, metalness: 0.1 });
+      const body = new THREE.Mesh(new THREE.BoxGeometry(prop.sx, prop.sy, prop.sz), diceMat);
+      propGroup.add(body);
+
+      const dotGeo = new THREE.SphereGeometry(0.08, 8, 8);
+      const dotMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+
+      const topDot = new THREE.Mesh(dotGeo, dotMat);
+      topDot.position.set(0, prop.sy / 2 + 0.01, 0);
+      propGroup.add(topDot);
+
+      [[-0.2, -0.2], [0, 0], [0.2, 0.2]].forEach(([ox, oy]) => {
+        const dot = new THREE.Mesh(dotGeo, dotMat);
+        dot.position.set(ox, oy, prop.sz / 2 + 0.01);
+        propGroup.add(dot);
+      });
+    }
+    // 14. Paint Can (대형 페인트 통)
+    else if (prop.name === 'paint_can') {
+      const canMat = new THREE.MeshStandardMaterial({ color: 0xb0bec5, roughness: 0.3, metalness: 0.6 });
+      const paintMat = new THREE.MeshStandardMaterial({ map: getPatternedTexture(prop.color, idx), roughness: 0.1, metalness: 0.1 });
+      
+      const body = new THREE.Mesh(new THREE.CylinderGeometry(prop.sx / 2, prop.sx / 2, prop.sy - 0.2, 16), canMat);
+      body.position.y = -0.1;
+      propGroup.add(body);
+
+      const lidPaint = new THREE.Mesh(new THREE.CylinderGeometry(prop.sx / 2 - 0.02, prop.sx / 2 - 0.02, 0.08, 16), paintMat);
+      lidPaint.position.y = prop.sy / 2 - 0.16;
+      propGroup.add(lidPaint);
+
+      const dripGeo = new THREE.SphereGeometry(0.12, 8, 8);
+      [[-0.3, -0.2], [0.3, -0.2], [0.1, -0.3]].forEach(([ox, oz]) => {
+        const drip = new THREE.Mesh(dripGeo, paintMat);
+        drip.position.set(ox, prop.sy / 2 - 0.26, oz);
+        drip.scale.set(0.6, 2.0, 0.6);
+        propGroup.add(drip);
+      });
+    }
+    // 15. Retro Arcade Game Machine (네온 레트로 오락기)
+    else if (prop.name === 'retro_arcade') {
+      const bodyMat = new THREE.MeshStandardMaterial({ color: 0x212121, roughness: 0.5 });
+      const accentMat = new THREE.MeshStandardMaterial({ map: getPatternedTexture(prop.color, idx), roughness: 0.3, metalness: 0.2 });
+      
+      const cabinet = new THREE.Mesh(new THREE.BoxGeometry(prop.sx, prop.sy * 0.5, prop.sz), bodyMat);
+      cabinet.position.y = -prop.sy * 0.25;
+      propGroup.add(cabinet);
+
+      const ctrlPanel = new THREE.Mesh(new THREE.BoxGeometry(prop.sx, 0.15, prop.sz * 0.4), accentMat);
+      ctrlPanel.position.set(0, 0.05, prop.sz * 0.3);
+      ctrlPanel.rotation.x = Math.PI / 8;
+      propGroup.add(ctrlPanel);
+
+      const stickGeo = new THREE.CylinderGeometry(0.02, 0.02, 0.15, 8);
+      const knobGeo = new THREE.SphereGeometry(0.05, 8, 8);
+      const knobMat = new THREE.MeshBasicMaterial({ color: 0xff3333 });
+
+      const joystick = new THREE.Group();
+      const stick = new THREE.Mesh(stickGeo, cabinetFrameMat);
+      stick.position.y = 0.075;
+      joystick.add(stick);
+      const knob = new THREE.Mesh(knobGeo, knobMat);
+      knob.position.y = 0.15;
+      joystick.add(knob);
+      joystick.position.set(-0.25, 0.1, prop.sz * 0.35);
+      propGroup.add(joystick);
+
+      const marquee = new THREE.Mesh(new THREE.BoxGeometry(prop.sx, 0.3, prop.sz * 0.5), accentMat);
+      marquee.position.set(0, prop.sy * 0.4, -prop.sz * 0.25);
+      propGroup.add(marquee);
+
+      const screenGeo = new THREE.PlaneGeometry(prop.sx - 0.15, 0.65);
+      const screenMat = new THREE.MeshBasicMaterial({ color: prop.color, side: THREE.DoubleSide });
+      const screen = new THREE.Mesh(screenGeo, screenMat);
+      screen.position.set(0, prop.sy * 0.15, prop.sz * 0.15);
+      screen.rotation.x = -Math.PI / 12;
+      propGroup.add(screen);
+    }
+    // 16. Giant Candy (거대 사탕)
+    else if (prop.name === 'giant_candy') {
+      const candyMat = new THREE.MeshStandardMaterial({
+        map: getPatternedTexture(prop.color, idx),
+        roughness: 0.1,
+        metalness: 0.1
+      });
+      const candyGroup = new THREE.Group();
+      
+      const cyRadius = prop.sz / 2;
+      const cyHeight = Math.max(0.1, prop.sx - prop.sz);
+      
+      // Center cylinder
+      const cyl = new THREE.Mesh(new THREE.CylinderGeometry(cyRadius, cyRadius, cyHeight, 12), candyMat);
+      candyGroup.add(cyl);
+      
+      // End spheres fallback for Capsule
+      const sphereGeo = new THREE.SphereGeometry(cyRadius, 12, 12);
+      const sph1 = new THREE.Mesh(sphereGeo, candyMat);
+      sph1.position.y = cyHeight / 2;
+      candyGroup.add(sph1);
+      
+      const sph2 = new THREE.Mesh(sphereGeo, candyMat);
+      sph2.position.y = -cyHeight / 2;
+      candyGroup.add(sph2);
+      
+      candyGroup.rotation.z = Math.PI / 2; // Lay flat
+      propGroup.add(candyGroup);
+    }
+    // 17. Multi-Tier Platforms (복층 은신 발판 구조물)
+    else if (prop.name === 'multi_tier_platform') {
+      const tierColors = [
+        prop.color,
+        '#eceff1',
+        '#1a237e'
+      ];
+
+      const t1Geo = new THREE.BoxGeometry(prop.sx, 0.4, prop.sz);
+      const t1Mat = new THREE.MeshStandardMaterial({ map: getPatternedTexture(prop.color, idx), roughness: 0.4 });
+      const t1Mesh = new THREE.Mesh(t1Geo, t1Mat);
+      t1Mesh.position.y = 0.2 - prop.sy / 2;
+      propGroup.add(t1Mesh);
+
+      const t2Geo = new THREE.BoxGeometry(prop.sx * 0.66, 0.6, prop.sz * 0.66);
+      const t2Mat = new THREE.MeshStandardMaterial({ color: tierColors[1], roughness: 0.4 });
+      const t2Mesh = new THREE.Mesh(t2Geo, t2Mat);
+      t2Mesh.position.y = 0.7 - prop.sy / 2;
+      propGroup.add(t2Mesh);
+
+      const t3Geo = new THREE.BoxGeometry(prop.sx * 0.33, 0.6, prop.sz * 0.33);
+      const t3Mat = new THREE.MeshStandardMaterial({ color: tierColors[2], roughness: 0.4 });
+      const t3Mesh = new THREE.Mesh(t3Geo, t3Mat);
+      t3Mesh.position.y = 1.3 - prop.sy / 2;
+      propGroup.add(t3Mesh);
+
+    }
+
+    propGroup.position.set(prop.x, 0, prop.z);
     propGroup.scale.set(1.4, 1.15, 1.4);
     propGroup.rotation.y = prop.rotationY;
+
+    // Auto-align the bottom of the prop group flush with the floor (y = 0)
+    propGroup.updateMatrixWorld(true);
+    const bbox = new THREE.Box3().setFromObject(propGroup);
+    propGroup.position.y = -bbox.min.y;
+    propGroup.updateMatrixWorld(true);
+
+    // Perform bounding box intersection check with doors to prevent blocking them
+    const propBox = new THREE.Box3().setFromObject(propGroup);
+    let intersectsDoor = false;
+    for (const doorBox of doorBoxes) {
+      if (doorBox.intersectsBox(propBox)) {
+        intersectsDoor = true;
+        break;
+      }
+    }
+
+    if (intersectsDoor) {
+      console.warn(`Nullifying prop placement for ${prop.name} due to door collision at x:${prop.x}, z:${prop.z}`);
+      return; // Skip adding this prop to prevent clipping
+    }
 
     // Apply color morph material color mapping (keep unique neon colors, only map frames)
     propGroup.traverse(child => {
@@ -1147,6 +2186,50 @@ function buildProps(propsData) {
       }
     });
 
+    // 3. Overlap Check (이중 안전장치: 패턴 발판, 인형존, 비상 버튼 및 주요 기믹 구역 충돌 시 파괴)
+    const exclusionZones = [
+      { x: -10.0, z: 8.0, r: 8.0 },   // 인형존 피라미드 및 슬라이딩 반경
+      { x: -32.0, z: -20.0, r: 2.0 }, // 비상 호출 스테이션 A
+      { x: -19.0, z: -32.0, r: 2.0 }, // 비상 호출 스테이션 B
+      { x: 32.0, z: -25.0, r: 2.0 },  // 비상 호출 스테이션 C
+      { x: -19.0, z: 32.0, r: 2.0 },   // 비상 호출 스테이션 D
+      { x: 0.0, z: -7.2, r: 2.5 },    // 남쪽 점프대
+      { x: 0.0, z: 7.2, r: 2.5 },     // 북쪽 점프대
+      { x: 0.0, z: -10.0, r: 4.0 },   // 남쪽 전망대
+      { x: 0.0, z: 10.0, r: 4.0 }     // 북쪽 전망대
+    ];
+
+    let isOverlappingExclusion = false;
+    
+    // 패턴 플랫폼 Exclusion Box (가로/세로 전체 면적 + 마진) 중첩 재검증
+    if (chameleonZones.length > 0) {
+      const zone = chameleonZones[0];
+      const margin = 0.6;
+      if (propGroup.position.x >= zone.x - zone.r - margin &&
+          propGroup.position.x <= zone.x + zone.r + margin &&
+          propGroup.position.z >= zone.z - zone.r - margin &&
+          propGroup.position.z <= zone.z + zone.r + margin) {
+        isOverlappingExclusion = true;
+      }
+    }
+
+    if (!isOverlappingExclusion) {
+      for (const zone of exclusionZones) {
+        const dx = propGroup.position.x - zone.x;
+        const dz = propGroup.position.z - zone.z;
+        const dist = Math.sqrt(dx * dx + dz * dz);
+        if (dist < zone.r) {
+          isOverlappingExclusion = true;
+          break;
+        }
+      }
+    }
+
+    if (isOverlappingExclusion) {
+      console.warn(`[Overlap Check] Destroying prop ${prop.name} due to proximity to exclusion zone at x:${prop.x}, z:${prop.z}`);
+      return; // Skip scene adding & registration
+    }
+
     propGroup.userData = {
       propId: prop.id,
       name: prop.name,
@@ -1157,6 +2240,7 @@ function buildProps(propsData) {
     scene.add(propGroup);
     propsList.push(propGroup);
   });
+  rebuildColliders();
 }
 
 // Get exact 3D dimensions and collision radius of the morph type
@@ -1199,7 +2283,8 @@ function getMorphSize(type) {
 function buildPlayerModel(type, colorHex) {
   const group = new THREE.Group();
   
-  const parts = colorHex.split(',');
+  const colorStr = (colorHex && typeof colorHex === 'string') ? colorHex : '#ffffff,#ffffff,#ffffff,#ffffff';
+  const parts = colorStr.split(',');
   const mainColor = parts[0] || '#ffffff';
 
   // Create local 2D Canvas for texture painting
@@ -1213,10 +2298,8 @@ function buildPlayerModel(type, colorHex) {
   const starTex = new THREE.CanvasTexture(starCanvas);
   starTex.minFilter = THREE.LinearFilter;
 
-  const starMat = new THREE.MeshStandardMaterial({
+  const starMat = new THREE.MeshBasicMaterial({
     map: starTex,
-    roughness: 0.35,
-    metalness: 0.05,
     side: THREE.DoubleSide // Allow intersection from any angle
   });
 
@@ -1274,6 +2357,85 @@ function buildPlayerModel(type, colorHex) {
   starMesh.userData = { starCanvas, sCtx, starTex };
   
   group.add(starMesh);
+
+  // Soft drop shadow mesh (subtle ambient occlusion hint)
+  const shadowGeo = new THREE.PlaneGeometry(1.2, 1.2);
+  const shadowCanvas = document.createElement('canvas');
+  shadowCanvas.width = 64;
+  shadowCanvas.height = 64;
+  const shadowCtx = shadowCanvas.getContext('2d');
+  const grad = shadowCtx.createRadialGradient(32, 32, 0, 32, 32, 32);
+  grad.addColorStop(0, 'rgba(0,0,0,0.5)'); // soft dark center
+  grad.addColorStop(1, 'rgba(0,0,0,0)');   // completely transparent edge
+  shadowCtx.fillStyle = grad;
+  shadowCtx.fillRect(0, 0, 64, 64);
+  const shadowTex = new THREE.CanvasTexture(shadowCanvas);
+  
+  const shadowMat = new THREE.MeshBasicMaterial({
+    map: shadowTex,
+    transparent: true,
+    opacity: 0.35,
+    depthWrite: false
+  });
+  
+  const shadowMesh = new THREE.Mesh(shadowGeo, shadowMat);
+  shadowMesh.rotation.x = -Math.PI / 2; // Flat on the ground
+  shadowMesh.position.y = 0.01; // slightly above floor level
+  shadowMesh.name = 'drop_shadow';
+  group.add(shadowMesh);
+
+  return group;
+}
+
+// Helper to generate a 6-point rounded hexagon robot doll similar to player but with pointy edges for visual hints (for the Doll Zone Cluster)
+function buildRobotDoll(colorHex, scaleX = 1.0, scaleY = 1.0, scaleZ = 1.0) {
+  const group = new THREE.Group();
+  const starMat = new THREE.MeshBasicMaterial({
+    color: colorHex,
+    side: THREE.DoubleSide
+  });
+
+  const starShape = new THREE.Shape();
+  const spikes = 6;
+  
+  // Make the tips round and similar to the player (outerDist = 0.29, tipRadius = 0.15)
+  const outerDist = 0.29; // player is 0.30
+  const tipRadius = 0.15; // player is 0.16
+  
+  for (let i = 0; i < spikes; i++) {
+    const angle = (i * Math.PI * 2) / spikes - Math.PI / 2;
+    const tx = Math.cos(angle) * outerDist;
+    const ty = Math.sin(angle) * outerDist;
+    
+    if (i === 0) {
+      starShape.moveTo(tx + Math.cos(angle - Math.PI / 2) * tipRadius, ty + Math.sin(angle - Math.PI / 2) * tipRadius);
+    }
+    starShape.absarc(tx, ty, tipRadius, angle - Math.PI / 1.5, angle + Math.PI / 1.5, false);
+  }
+
+  const extrudeSettings = {
+    depth: 0.13, // player is 0.12
+    bevelEnabled: true,
+    bevelSegments: 3,
+    steps: 1,
+    bevelSize: 0.032, // player is 0.03
+    bevelThickness: 0.032
+  };
+  
+  const starGeo = new THREE.ExtrudeGeometry(starShape, extrudeSettings);
+  starGeo.center();
+
+  // 지오메트리의 로컬 Y축 최하단(Bottom)이 0이 되도록 정렬하여 피벗을 맨 바닥면으로 이전
+  starGeo.computeBoundingBox();
+  const yMin = starGeo.boundingBox.min.y;
+  starGeo.translate(0, -yMin, 0);
+
+  const starMesh = new THREE.Mesh(starGeo, starMat);
+  starMesh.name = 'star_body';
+  starMesh.castShadow = true;
+  group.add(starMesh);
+
+  group.scale.set(scaleX, scaleY, scaleZ);
   return group;
 }
 
@@ -1340,6 +2502,76 @@ function createVisualRifle() {
   rifleGroup.add(tip);
 
   return rifleGroup;
+}
+
+// NEW: HTML5 Canvas 기반 동적 텍스처 생성기 (줄무늬, 도트, 체크무늬)
+function createStripeTexture(color1, color2) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256; canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = color1; ctx.fillRect(0, 0, 256, 256);
+  ctx.fillStyle = color2;
+  const stripeWidth = 32;
+  for (let i = 0; i < 256; i += stripeWidth * 2) {
+    ctx.fillRect(i, 0, stripeWidth, 256);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping; tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(2, 2);
+  return tex;
+}
+
+function createDotTexture(color1, color2) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256; canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = color1; ctx.fillRect(0, 0, 256, 256);
+  ctx.fillStyle = color2;
+  const dotSpacing = 64;
+  for (let x = 32; x < 256; x += dotSpacing) {
+    for (let y = 32; y < 256; y += dotSpacing) {
+      ctx.beginPath();
+      ctx.arc(x, y, 14, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping; tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(2, 2);
+  return tex;
+}
+
+function createCheckeredTexture(color1, color2) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256; canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = color1; ctx.fillRect(0, 0, 256, 256);
+  ctx.fillStyle = color2;
+  const size = 64;
+  for (let x = 0; x < 256; x += size * 2) {
+    for (let y = 0; y < 256; y += size * 2) {
+      ctx.fillRect(x, y, size, size);
+      ctx.fillRect(x + size, y + size, size, size);
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping; tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(2, 2);
+  return tex;
+}
+
+function getPatternedTexture(baseColorHex, patternIndex) {
+  const color1 = baseColorHex;
+  let color2 = '#ffffff';
+  if (baseColorHex === '#ff3333' || baseColorHex === '#ff5252' || baseColorHex === '#ff5500') color2 = '#00e5ff';
+  else if (baseColorHex === '#39ff14') color2 = '#e040fb';
+  else if (baseColorHex === '#00f0ff') color2 = '#ff5500';
+  else if (baseColorHex === '#ffea00') color2 = '#7c4dff';
+  else color2 = '#11161b';
+  
+  if (patternIndex % 3 === 0) return createStripeTexture(color1, color2);
+  else if (patternIndex % 3 === 1) return createDotTexture(color1, color2);
+  else return createCheckeredTexture(color1, color2);
 }
 
 // Sockets Setup
@@ -1416,6 +2648,17 @@ function setupSockets() {
       item.appendChild(btn);
       roomListContainer.appendChild(item);
     });
+  });
+
+  socket.on('score_update', (scoreData) => {
+    scoreboardTimerVal = 5;
+    const timerElem = document.getElementById('scoreboard-next-timer');
+    if (timerElem) timerElem.textContent = scoreboardTimerVal;
+    updateScoreboardUI(scoreData);
+  });
+
+  socket.on('taunt_triggered', (data) => {
+    play3DTaunt(data.playerId, data.x, data.y, data.z);
   });
 
   socket.on('init_data', (data) => {
@@ -1562,6 +2805,8 @@ function setupSockets() {
       remote.position.set(data.x, data.y, data.z); 
       remote.rotation.y = data.rotationY;
       remote.userData.isCrouched = data.isCrouched || false;
+      remote.userData.isLyingDown = data.isLyingDown || false;
+      remote.userData.isMoving = data.isMoving || false;
     }
   });
 
@@ -1575,6 +2820,7 @@ function setupSockets() {
     const remote = remotePlayers[data.id];
     if (remote) {
       remote.userData.morphType = data.type;
+      remote.userData.morphColor = data.color;
       
       const oldModel = remote.getObjectByName('model');
       if (oldModel) remote.remove(oldModel);
@@ -1586,6 +2832,9 @@ function setupSockets() {
       // Replay custom painting strokes!
       if (data.paintStrokes) {
         replayPaintStrokes(newModel, data.paintStrokes);
+        remote.userData.appliedStrokesCount = data.paintStrokes.length;
+      } else {
+        remote.userData.appliedStrokesCount = 0;
       }
     }
   });
@@ -1602,6 +2851,7 @@ function setupSockets() {
           const targetY = (1 - data.y) * 256;
           ctx.fillStyle = data.color;
           
+          const rad = data.radius || 26;
           const prev = lastRemotePaintUV[data.id];
           if (prev) {
             const startX = prev.x * 256;
@@ -1617,32 +2867,123 @@ function setupSockets() {
                 const px = startX + dx * t;
                 const py = startY + dy * t;
                 ctx.beginPath();
-                ctx.arc(px, py, 26, 0, Math.PI * 2);
+                ctx.arc(px, py, rad, 0, Math.PI * 2);
                 ctx.fill();
               }
             } else {
               ctx.beginPath();
-              ctx.arc(targetX, targetY, 26, 0, Math.PI * 2);
+              ctx.arc(targetX, targetY, rad, 0, Math.PI * 2);
               ctx.fill();
             }
           } else {
             ctx.beginPath();
-            ctx.arc(targetX, targetY, 26, 0, Math.PI * 2);
+            ctx.arc(targetX, targetY, rad, 0, Math.PI * 2);
             ctx.fill();
           }
           
           lastRemotePaintUV[data.id] = { x: data.x, y: data.y };
           star.userData.starTex.needsUpdate = true;
+          remote.userData.appliedStrokesCount = (remote.userData.appliedStrokesCount || 0) + 1;
         }
       }
     }
   });
 
+  socket.on('player_paint_ended', (data) => {
+    delete lastRemotePaintUV[data.id];
+  });
+
+  socket.on('sync_players_visual', (data) => {
+    if (gameState !== 'PLAYING') return;
+
+    data.players.forEach(p => {
+      if (p.id === myId) return; // Autoritative: don't overwrite self
+
+      const remote = remotePlayers[p.id];
+      if (remote) {
+        // Mismatch check in morphType or morphColor
+        if (remote.userData.morphType !== p.morphType || remote.userData.morphColor !== p.morphColor) {
+          remote.userData.morphType = p.morphType;
+          remote.userData.morphColor = p.morphColor;
+
+          const oldModel = remote.getObjectByName('model');
+          if (oldModel) remote.remove(oldModel);
+
+          const newModel = buildPlayerModel(p.morphType, p.morphColor);
+          newModel.name = 'model';
+          remote.add(newModel);
+
+          replayPaintStrokes(newModel, p.paintStrokes);
+          remote.userData.appliedStrokesCount = p.paintStrokes.length;
+        } else {
+          // Morph state same, compare stroke counts
+          const localCount = remote.userData.appliedStrokesCount || 0;
+          if (localCount !== p.paintStrokes.length) {
+            const oldModel = remote.getObjectByName('model');
+            if (oldModel) remote.remove(oldModel);
+
+            const newModel = buildPlayerModel(p.morphType, p.morphColor);
+            newModel.name = 'model';
+            remote.add(newModel);
+
+            replayPaintStrokes(newModel, p.paintStrokes);
+            remote.userData.appliedStrokesCount = p.paintStrokes.length;
+          }
+        }
+      }
+    });
+  });
+
   socket.on('round_started', (data) => {
     gameState = 'PLAYING';
+    isGameFrozen = false; // Freeze 해제
     const myData = data.players[myId];
+    
+    // 실시간 점수표 노출 및 초기화
+    const panel = document.getElementById('scoreboard-panel');
+    if (panel) panel.classList.remove('hidden');
+    
+    // 타이머 초기화 및 가동
+    scoreboardTimerVal = 5;
+    const timerElem = document.getElementById('scoreboard-next-timer');
+    if (timerElem) timerElem.textContent = scoreboardTimerVal;
+    
+    if (scoreboardInterval) clearInterval(scoreboardInterval);
+    scoreboardInterval = setInterval(() => {
+      scoreboardTimerVal--;
+      if (scoreboardTimerVal < 0) {
+        scoreboardTimerVal = 5;
+      }
+      const tElem = document.getElementById('scoreboard-next-timer');
+      if (tElem) tElem.textContent = scoreboardTimerVal;
+    }, 1000);
+
+    const scoreData = Object.values(data.players).map(p => ({
+      id: p.id,
+      nickname: p.nickname,
+      role: p.role,
+      score: p.score || 0
+    }));
+    updateScoreboardUI(scoreData);
     myRole = myData.role;
     isDead = false;
+
+    // 도발 버튼 및 PC 단축키 가이드 패널 노출 제어
+    if (myRole === 'CHAMELEON') {
+      if (isTouchDevice) {
+        // 모바일/패드 카멜레온 유저
+        if (touchTauntBtn) touchTauntBtn.classList.remove('hidden');
+        if (pcControlsGuide) pcControlsGuide.classList.add('hidden');
+      } else {
+        // PC 카멜레온 유저
+        if (touchTauntBtn) touchTauntBtn.classList.add('hidden');
+        if (pcControlsGuide) pcControlsGuide.classList.remove('hidden');
+      }
+    } else {
+      // 헌터 유저
+      if (touchTauntBtn) touchTauntBtn.classList.add('hidden');
+      if (pcControlsGuide) pcControlsGuide.classList.add('hidden');
+    }
     hunterHp = 100;
     gravityDir = data.gravityDirection || 1;
 
@@ -1658,7 +2999,37 @@ function setupSockets() {
     }
 
     myPaintStrokes = []; // Reset local paint strokes on new round
+    bodyColors = {
+      head: '#ffffff',
+      torso: '#ffffff',
+      arms: '#ffffff',
+      legs: '#ffffff'
+    };
     myCurrentMorph = { type: 'default', color: '#ffffff' };
+    
+    // Reset Color UI controls to white
+    const colorInput = document.getElementById('camo-color-input');
+    if (colorInput) colorInput.value = '#ffffff';
+
+    const rSlider = document.getElementById('camo-r-slider');
+    const gSlider = document.getElementById('camo-g-slider');
+    const bSlider = document.getElementById('camo-b-slider');
+    if (rSlider && gSlider && bSlider) {
+      rSlider.value = 255;
+      gSlider.value = 255;
+      bSlider.value = 255;
+      
+      const rVal = document.getElementById('camo-r-val');
+      const gVal = document.getElementById('camo-g-val');
+      const bVal = document.getElementById('camo-b-val');
+      if (rVal) rVal.textContent = 255;
+      if (gVal) gVal.textContent = 255;
+      if (bVal) bVal.textContent = 255;
+      
+      const textDisplay = document.getElementById('rgb-text-display');
+      if (textDisplay) textDisplay.textContent = 'RGB: 255, 255, 255';
+    }
+
     if (myMorphSwatch) {
       myMorphSwatch.style.backgroundColor = '#ffffff';
       myMorphSwatch.textContent = '';
@@ -1686,7 +3057,13 @@ function setupSockets() {
     startScreen.classList.add('hidden');
     gameoverScreen.classList.add('hidden');
     hud.classList.remove('hidden');
-    mobileControls.classList.remove('hidden');
+    
+    // 모바일 컨트롤 패널은 터치 디바이스 기기인 경우만 노출
+    if (isTouchDevice) {
+      mobileControls.classList.remove('hidden');
+    } else {
+      mobileControls.classList.add('hidden');
+    }
 
     myRoleVal.textContent = myRole;
     
@@ -1705,9 +3082,7 @@ function setupSockets() {
       if (camoPaletteOverlay) camoPaletteOverlay.classList.add('hidden');
       if (camoTogglePaletteBtn) camoTogglePaletteBtn.classList.add('hidden');
       
-      const camoLieBtn = document.getElementById('camo-lie-btn');
-      if (camoLieBtn) camoLieBtn.classList.add('hidden');
-      updatePCCamoPanelVisibility();
+
 
       // Request pointer lock for FPS Hunter
       if (!isTouchDevice) {
@@ -1723,15 +3098,7 @@ function setupSockets() {
       if (touchLieBtn) touchLieBtn.classList.remove('hidden');
       if (touchShootBtn) touchShootBtn.classList.add('hidden');
       
-      const camoLieBtn = document.getElementById('camo-lie-btn');
-      if (camoLieBtn) {
-        camoLieBtn.classList.remove('hidden');
-        camoLieBtn.classList.remove('active-lie');
-        camoLieBtn.textContent = '🛏️ 캐릭터 눕히기';
-      }
-
       setTimeout(() => { showCamoPalette(true); }, 50);
-      updatePCCamoPanelVisibility();
       
       // Force exit pointer lock for Chameleon (Hider) to use paintbrush
       if (!isTouchDevice) {
@@ -1792,6 +3159,22 @@ function setupSockets() {
 
   socket.on('round_ended', (data) => {
     gameState = 'LOBBY';
+    isGameFrozen = true; // 컨트롤 프리즈
+    
+    // 도발 버튼 및 PC 단축키 가이드 숨기기
+    if (touchTauntBtn) touchTauntBtn.classList.add('hidden');
+    if (pcControlsGuide) pcControlsGuide.classList.add('hidden');
+    
+    // 타이머 정리
+    if (scoreboardInterval) {
+      clearInterval(scoreboardInterval);
+      scoreboardInterval = null;
+    }
+    
+    // 점수표 숨기기
+    const panel = document.getElementById('scoreboard-panel');
+    if (panel) panel.classList.add('hidden');
+
     // hud.classList.add('hidden');
     crosshair.classList.add('hidden');
     mobileControls.classList.add('hidden');
@@ -1820,6 +3203,53 @@ function setupSockets() {
     }
     gameoverReason.textContent = data.reason;
 
+    // 최종 결과 랭킹 테이블 렌더링
+    const finalRankingBox = document.getElementById('final-ranking-box');
+    if (finalRankingBox && data.players) {
+      // 카멜레온 플레이어들만 필터링
+      const playersList = Object.values(data.players).filter(p => p.role === 'CHAMELEON');
+      playersList.sort((a, b) => (b.score || 0) - (a.score || 0));
+
+      let tableHtml = `
+        <h2 style="font-size: 1.1rem; color: #fff; margin-bottom: 12px; font-weight: 800; font-family: 'Outfit', sans-serif;">
+          놓친 것 랭킹 <span style="color:#ffea00;">[${playersList.length}]</span>
+        </h2>
+        <table class="ranking-table">
+          <thead>
+            <tr>
+              <th style="width: 50px;">순위</th>
+              <th>닉네임</th>
+              <th style="text-align: right;">최종 점수</th>
+            </tr>
+          </thead>
+          <tbody>
+      `;
+
+      playersList.forEach((player, idx) => {
+        const rank = idx + 1;
+        let badgeClass = 'normal';
+        if (rank === 1) badgeClass = 'gold';
+        else if (rank === 2) badgeClass = 'silver';
+        else if (rank === 3) badgeClass = 'bronze';
+
+        const isMeClass = player.id === myId ? 'is-me-row' : '';
+
+        tableHtml += `
+          <tr class="rank-${rank} ${isMeClass}">
+            <td><span class="rank-badge ${badgeClass}">#${rank}</span></td>
+            <td><strong>${player.nickname}</strong></td>
+            <td style="text-align: right; font-weight: 800; color: #ffaa00;">${player.score || 0}</td>
+          </tr>
+        `;
+      });
+
+      tableHtml += `
+          </tbody>
+        </table>
+      `;
+      finalRankingBox.innerHTML = tableHtml;
+    }
+
     if (localPlayer) {
       scene.remove(localPlayer);
       localPlayer = null;
@@ -1830,9 +3260,7 @@ function setupSockets() {
     remotePlayers = {};
 
     document.getElementById('camo-color-palette').classList.add('hidden');
-    const camoLieBtn = document.getElementById('camo-lie-btn');
-    if (camoLieBtn) camoLieBtn.classList.add('hidden');
-    updatePCCamoPanelVisibility();
+
   });
 }
 
@@ -1854,7 +3282,29 @@ function spawnLocalPlayer(data) {
   isLockedInPlace = false;
 
   localPlayer = new THREE.Group();
-  localPlayer.position.set(data.x, data.y, data.z);
+  
+  // 1프레임 지상 정밀 스냅 (바닥 충돌체 윗표면에 칼같이 정렬)
+  let initialGroundY = 0;
+  const downRay = new THREE.Raycaster();
+  downRay.set(
+    new THREE.Vector3(data.x, data.y + 0.65, data.z),
+    new THREE.Vector3(0, -1, 0)
+  );
+  downRay.near = 0;
+  downRay.far = 10.0;
+  const downIntersects = downRay.intersectObjects(collidableObjects, true);
+  if (downIntersects.length > 0) {
+    initialGroundY = downIntersects[0].point.y;
+  }
+  
+  const targetSpawnY = Math.max(0.0, initialGroundY);
+  localPlayer.position.set(data.x, targetSpawnY, data.z);
+  physicsPos.set(data.x, targetSpawnY, data.z);
+  
+  if (data.role === 'HUNTER') {
+    isGrounded = true;
+    velocityY = 0;
+  }
 
   if (data.role === 'HUNTER') {
     // 1st Person camera coordinates for Hunter
@@ -1900,7 +3350,9 @@ function spawnRemotePlayer(data) {
   group.userData = {
     role: data.role,
     morphType: data.morphType,
-    lastPos: group.position.clone()
+    morphColor: data.morphColor,
+    lastPos: group.position.clone(),
+    appliedStrokesCount: data.paintStrokes ? data.paintStrokes.length : 0
   };
 
   const model = buildPlayerModel(data.morphType, data.morphColor);
@@ -1982,10 +3434,42 @@ let hasDragged = false;
 
 function onCanvasMouseDown(e) {
   if (gameState !== 'PLAYING' || isDead) return;
+  // UI 영역 클릭 시 뒷배경 3D 조작(이동, 드로우, 시야 회전) 관류 원천 차단
+  if (e.target.closest('#camo-color-palette') || e.target.closest('#hud') || e.target.closest('#mobile-controls') || e.target.closest('#pc-controls-guide') || e.target.closest('#camo-toggle-palette-btn')) {
+    return;
+  }
   isMouseDown = true;
   hasDragged = false;
   startClickPos = { x: e.clientX, y: e.clientY };
   lastMousePos = { x: e.clientX, y: e.clientY };
+
+  // Eyedropper floor color picking handler
+  if (isEyedropperActive && myRole === 'CHAMELEON') {
+    const mouse = new THREE.Vector2();
+    const rect = renderer.domElement.getBoundingClientRect();
+    mouse.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    mouse.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    
+    const raycaster = new THREE.Raycaster();
+    raycaster.setFromCamera(mouse, camera);
+    
+    const floorMesh = scene.getObjectByName('floor_mesh');
+    if (floorMesh) {
+      const intersects = raycaster.intersectObject(floorMesh);
+      if (intersects.length > 0) {
+        const hit = intersects[0];
+        
+        // Find closest flower in the seamless pattern
+        const closestFlower = findClosestFlower(hit.point.x, hit.point.z);
+        applyColorMorph(closestFlower.color);
+        
+        // Turn off eyedropper
+        toggleEyedropper(false);
+        isMouseDown = false;
+        return;
+      }
+    }
+  }
 
   if (isBrushActive && myRole === 'CHAMELEON') {
     const brushIndicator = document.getElementById('brush-circle');
@@ -1999,7 +3483,28 @@ function onCanvasMouseDown(e) {
 }
 
 function onCanvasMouseMove(e) {
-  if (!isMouseDown || gameState !== 'PLAYING' || isDead) return;
+  if (gameState !== 'PLAYING' || isDead) return;
+
+  // 브러쉬 모드가 활성화되어 있으면 마우스 다운 여부와 상관없이 브러쉬 서클이 마우스를 실시간으로 따라다니게 함
+  if (isBrushActive && myRole === 'CHAMELEON') {
+    const brushIndicator = document.getElementById('brush-circle');
+    if (brushIndicator) {
+      brushIndicator.classList.remove('hidden');
+      brushIndicator.style.left = `${e.clientX}px`;
+      brushIndicator.style.top = `${e.clientY}px`;
+    }
+  } else {
+    const brushIndicator = document.getElementById('brush-circle');
+    if (brushIndicator) {
+      brushIndicator.classList.add('hidden');
+    }
+  }
+
+  // 마우스 버튼을 누르고 있지 않으면 3D 카메라 회전 및 드로우 실행 방지
+  if (!isMouseDown) {
+    lastMousePos = { x: e.clientX, y: e.clientY };
+    return;
+  }
   
   const dx = e.clientX - lastMousePos.x;
   const dy = e.clientY - lastMousePos.y;
@@ -2010,10 +3515,11 @@ function onCanvasMouseMove(e) {
   
   if (!isBrushActive) {
     if (isFreeCam) {
-      // In Free Cam, rotate camera only (localPlayer remains 100% frozen)
-      pitchObject.rotation.y -= dx * 0.005;
-      pitchObject.rotation.x -= dy * 0.005;
-      pitchObject.rotation.x = Math.max(-Math.PI / 2.3, Math.min(Math.PI / 2.3, pitchObject.rotation.x));
+      // Standard FPS/Spectator Mouse Look: moving mouse right looks right, moving mouse up looks up
+      camera.rotation.order = 'YXZ';
+      camera.rotation.y -= dx * 0.005;
+      camera.rotation.x -= dy * 0.005;
+      camera.rotation.x = Math.max(-Math.PI / 2.3, Math.min(Math.PI / 2.3, camera.rotation.x));
     } else if (isLockedInPlace) {
       // Stuck to wall: Rotate camera yaw/pitch only, keep player's body rotation completely frozen!
       pitchObject.rotation.y -= dx * 0.005;
@@ -2027,20 +3533,8 @@ function onCanvasMouseMove(e) {
       pitchObject.rotation.x = Math.max(-Math.PI / 2.3, Math.min(Math.PI / 2.3, pitchObject.rotation.x));
     }
   } else {
-    // BRUSH ACTIVE: Move circle indicator and paint continuous rub strokes!
-    const brushIndicator = document.getElementById('brush-circle');
-    if (brushIndicator) {
-      if (isMouseDown) {
-        brushIndicator.classList.remove('hidden');
-        brushIndicator.style.left = `${e.clientX}px`;
-        brushIndicator.style.top = `${e.clientY}px`;
-      } else {
-        brushIndicator.classList.add('hidden');
-      }
-    }
-    if (isMouseDown) {
-      triggerChameleonClickAction(e.clientX, e.clientY);
-    }
+    // BRUSH ACTIVE: Draw continuous paint strokes
+    triggerChameleonClickAction(e.clientX, e.clientY);
   }
   
   lastMousePos = { x: e.clientX, y: e.clientY };
@@ -2052,6 +3546,9 @@ function onCanvasMouseUp(e) {
   
   // Reset painting interpolation coordinates
   lastPaintUV = null;
+  if (socket && isBrushActive && myRole === 'CHAMELEON') {
+    socket.emit('paint_stroke_end');
+  }
   
   const brushIndicator = document.getElementById('brush-circle');
   if (brushIndicator) {
@@ -2068,8 +3565,9 @@ function onCanvasMouseUp(e) {
 function triggerChameleonClickAction(clientX, clientY) {
   try {
     const mouse = new THREE.Vector2();
-    mouse.x = (clientX / window.innerWidth) * 2 - 1;
-    mouse.y = -(clientY / window.innerHeight) * 2 + 1;
+    const rect = renderer.domElement.getBoundingClientRect();
+    mouse.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    mouse.y = -((clientY - rect.top) / rect.height) * 2 + 1;
     
     const raycaster = new THREE.Raycaster();
     raycaster.setFromCamera(mouse, camera);
@@ -2091,6 +3589,7 @@ function triggerChameleonClickAction(clientX, clientY) {
             const targetX = uv.x * 256;
             const targetY = (1 - uv.y) * 256;
             
+            const rad = BRUSH_SIZES[activeBrushSize] || 26;
             ctx.fillStyle = activeColor;
             
             // If we have a previous stroke coordinate on this drag, draw interpolation steps to bridge gaps
@@ -2109,33 +3608,37 @@ function triggerChameleonClickAction(clientX, clientY) {
                 const py = startY + dy * t;
                 
                 ctx.beginPath();
-                ctx.arc(px, py, 26, 0, Math.PI * 2); // 26px radius brush
+                ctx.arc(px, py, rad, 0, Math.PI * 2);
                 ctx.fill();
               }
             } else {
               // Direct click single spot paint
               ctx.beginPath();
-              ctx.arc(targetX, targetY, 26, 0, Math.PI * 2);
+              ctx.arc(targetX, targetY, rad, 0, Math.PI * 2);
               ctx.fill();
             }
             
             // Update last paint trace
             lastPaintUV = { x: uv.x, y: uv.y, mesh: mesh };
             mesh.userData.starTex.needsUpdate = true;
-            myPaintStrokes.push({ x: uv.x, y: uv.y, color: activeColor });
+            myPaintStrokes.push({ x: uv.x, y: uv.y, color: activeColor, radius: rad });
             
             // Emit coordinates to other players
             if (socket) {
               socket.emit('paint_stroke', {
                 x: uv.x,
                 y: uv.y,
-                color: activeColor
+                color: activeColor,
+                radius: rad
               });
             }
           }
         }
       } else {
         // If mouse moved outside the star, break the continuous line bridge
+        if (lastPaintUV && socket) {
+          socket.emit('paint_stroke_end');
+        }
         lastPaintUV = null;
       }
     }
@@ -2197,7 +3700,7 @@ function onPointerLockChange() {
 }
 
 function onMouseMoveFPS(event) {
-  if (!isPointerLocked || !localPlayer || isDead || isTouchDevice || myRole !== 'HUNTER') return;
+  if (!isPointerLocked || !localPlayer || isDead || isTouchDevice || myRole !== 'HUNTER' || isGameFrozen) return;
   localPlayer.rotation.y -= event.movementX * 0.0022;
   pitchObject.rotation.x -= event.movementY * 0.0022;
   pitchObject.rotation.x = Math.max(-Math.PI / 2.3, Math.min(Math.PI / 2.3, pitchObject.rotation.x));
@@ -2208,7 +3711,7 @@ function onMouseMoveFPS(event) {
 // Laser fires bound directly to canvas clicks
 
 function triggerShootLaser() {
-  if (gameState !== 'PLAYING' || myRole !== 'HUNTER' || isDead || shootCooldown) return;
+  if (gameState !== 'PLAYING' || myRole !== 'HUNTER' || isDead || shootCooldown || isGameFrozen) return;
 
   shootCooldown = true;
   setTimeout(() => { shootCooldown = false; }, 400); 
@@ -2321,7 +3824,7 @@ function drawTracerLine(origin, direction, shooterId) {
   const thickness = 0.2;
   const beamGeo = new THREE.CylinderGeometry(thickness, thickness, distance, 8);
   beamGeo.rotateX(Math.PI / 2);
-  beamGeo.translate(0, 0, -distance / 2); // Pivot at the start tip
+  beamGeo.translate(0, 0, distance / 2); // Pivot at the start tip
   
   const beamMat = new THREE.MeshBasicMaterial({
     color: 0x00f0ff,
@@ -2407,7 +3910,19 @@ function onWindowResize() {
 
 function onKeyDown(e) {
   keysPressed[e.code] = true;
-  if (gameState !== 'PLAYING' || isDead) return;
+  
+  // Enter key for Taunting (Only on PC, when not active in input fields)
+  if (e.code === 'Enter' || e.key === 'Enter') {
+    const activeElem = document.activeElement;
+    const isChatting = activeElem && (activeElem.id === 'chat-input' || activeElem.tagName === 'INPUT' || activeElem.tagName === 'TEXTAREA');
+    
+    if (!isChatting && myRole === 'CHAMELEON' && gameState === 'PLAYING' && !isDead && !isGameFrozen) {
+      e.preventDefault();
+      socket.emit('taunt', { x: physicsPos.x, y: physicsPos.y, z: physicsPos.z });
+    }
+  }
+
+  if (gameState !== 'PLAYING' || isDead || isGameFrozen) return;
   
   if (e.code === 'KeyE' && myRole === 'CHAMELEON') {
     morphToTarget();
@@ -2433,11 +3948,12 @@ function onKeyDown(e) {
       z: localPlayer.position.z,
       rotationY: localPlayer.rotation.y,
       isCrouched: isCrouched,
-      isLyingDown: isLyingDown
+      isLyingDown: isLyingDown,
+      isMoving: false
     });
   }
 
-  // Climb / Fly / Stand up: SPACE key
+  // Jump / Stand up: SPACE key
   if (e.code === 'Space') {
     if (keysPressed['ControlLeft'] || keysPressed['ControlRight']) {
       // CTRL + SPACE -> Stand up
@@ -2445,16 +3961,19 @@ function onKeyDown(e) {
       const touchCrouch = document.getElementById('touch-crouch-btn');
       if (touchCrouch) touchCrouch.textContent = '웅크리기';
     } else {
-      // SPACE alone -> Jump (Hunter) or Climb/Fly (Chameleon)
-      if (myRole === 'HUNTER') {
-        if (isGrounded && !isDead) {
-          velocityY = 7.5;
-          isGrounded = false;
-        }
-      } else {
-        isClimbing = true;
+      // SPACE alone -> Jump (Hunter & Chameleon)
+      if (isGrounded && !isDead) {
+        velocityY = 7.0;
+        isGrounded = false;
       }
     }
+  }
+
+  // Climb / Fly: F key (Visual active sync with mobile button)
+  if (e.code === 'KeyF' && myRole === 'CHAMELEON') {
+    isFlying = true;
+    isClimbing = true;
+    if (touchClimbBtn) touchClimbBtn.classList.add('active-touch-climb');
   }
 
   // Descend: C key
@@ -2521,7 +4040,16 @@ function setupTouchControls() {
     }
 
     joystickHandle.style.transform = `translate(${moveX}px, ${moveY}px)`;
-    joyMoveVector = { x: moveX / maxRadius, y: moveY / maxRadius };
+    const rawX = moveX / maxRadius;
+    const rawY = moveY / maxRadius;
+    const joystickDist = Math.sqrt(rawX * rawX + rawY * rawY);
+    const deadzone = 0.1; // ignore inputs below 10% movement to prevent ghosting
+    if (joystickDist < deadzone) {
+      joyMoveVector = { x: 0, y: 0 };
+    } else {
+      const factor = (joystickDist - deadzone) / (1 - deadzone);
+      joyMoveVector = { x: (rawX / joystickDist) * factor, y: (rawY / joystickDist) * factor };
+    }
   }, { passive: true });
 
   joystickBase.addEventListener('touchend', () => {
@@ -2533,14 +4061,14 @@ function setupTouchControls() {
   canvasContainer.addEventListener('touchstart', (e) => {
     const touch = e.touches[0];
     if (touch.clientX < window.innerWidth * 0.4 && touch.clientY > window.innerHeight * 0.5) return;
-    if (e.target.closest('#mobile-controls') || e.target.closest('#hud')) return;
+    if (e.target.closest('#mobile-controls') || e.target.closest('#hud') || e.target.closest('#camo-color-palette') || e.target.closest('#pc-controls-guide') || e.target.closest('#camo-toggle-palette-btn')) return;
 
     isTouchDragging = true;
     lastTouchPos = { x: touch.clientX, y: touch.clientY };
   }, { passive: true });
 
   canvasContainer.addEventListener('touchmove', (e) => {
-    if (!isTouchDragging || !localPlayer || isDead) return;
+    if (!isTouchDragging || !localPlayer || isDead || isGameFrozen) return;
     const touch = e.touches[0];
 
     const dx = touch.clientX - lastTouchPos.x;
@@ -2559,10 +4087,12 @@ function setupTouchControls() {
 
   touchShootBtn.addEventListener('touchstart', (e) => {
     e.preventDefault();
+    if (isGameFrozen) return;
     triggerShootLaser();
   });
   touchMorphBtn.addEventListener('touchstart', (e) => {
     e.preventDefault();
+    if (isGameFrozen) return;
     morphToTarget();
   });
 
@@ -2571,6 +4101,7 @@ function setupTouchControls() {
   if (touchLieBtn) {
     touchLieBtn.addEventListener('touchstart', (e) => {
       e.preventDefault();
+      if (isGameFrozen) return;
       isLyingDown = !isLyingDown;
       if (isLyingDown) {
         touchLieBtn.classList.add('active-touch-lie');
@@ -2583,6 +4114,7 @@ function setupTouchControls() {
   // Crouch Button (Toggle crouch/stand)
   touchCrouchBtn.addEventListener('touchstart', (e) => {
     e.preventDefault();
+    if (isGameFrozen) return;
     isCrouched = !isCrouched;
     if (isCrouched) {
       touchCrouchBtn.classList.add('active-touch-crouch');
@@ -2593,182 +4125,104 @@ function setupTouchControls() {
     }
   });
 
-  // Climb / Fly Button (Hold to climb / fly)
-  touchClimbBtn.addEventListener('touchstart', (e) => {
-    e.preventDefault();
-    isClimbing = true;
-  });
+  // Jump Button (Tap to jump)
+  if (touchJumpBtn) {
+    touchJumpBtn.addEventListener('touchstart', (e) => {
+      e.preventDefault();
+      if (isGameFrozen || isDead) return;
+      if (isGrounded) {
+        velocityY = 7.0;
+        isGrounded = false;
+      }
+    });
+  }
 
-  touchClimbBtn.addEventListener('touchend', (e) => {
-    e.preventDefault();
-    isClimbing = false;
-  });
+  // Climb / Fly Button (Hold to climb / fly)
+  if (touchClimbBtn) {
+    touchClimbBtn.addEventListener('touchstart', (e) => {
+      e.preventDefault();
+      if (isGameFrozen) return;
+      isFlying = true;
+      isClimbing = true;
+      touchClimbBtn.classList.add('active-touch-climb');
+    });
+
+    touchClimbBtn.addEventListener('touchend', (e) => {
+      e.preventDefault();
+      isClimbing = false;
+      touchClimbBtn.classList.remove('active-touch-climb');
+    });
+  }
+
+  // Descend Button (Hold to descend)
+  if (touchDescendBtn) {
+    touchDescendBtn.addEventListener('touchstart', (e) => {
+      e.preventDefault();
+      if (isGameFrozen) return;
+      isDescending = true;
+      touchDescendBtn.classList.add('active-touch-climb');
+    });
+
+    touchDescendBtn.addEventListener('touchend', (e) => {
+      e.preventDefault();
+      isDescending = false;
+      touchDescendBtn.classList.remove('active-touch-climb');
+    });
+  }
 }
 
-// Update loop
+// Visual Frame Update
 function update(dt) {
   if (gameState !== 'PLAYING' || !localPlayer || isDead) return;
 
-  const isHunterFrozen = (myRole === 'HUNTER' && hunterHp <= 0);
-
-  // Keyboard Movement Vector
-  let moveX = 0;
-  let moveZ = 0;
-
-  if (keysPressed['KeyW'] || keysPressed['ArrowUp']) moveZ -= 1;
-  if (keysPressed['KeyS'] || keysPressed['ArrowDown']) moveZ += 1;
-  if (keysPressed['KeyA'] || keysPressed['ArrowLeft']) moveX -= 1;
-  if (keysPressed['KeyD'] || keysPressed['ArrowRight']) moveX += 1;
-
-  if (isJoyActive) {
-    moveX = joyMoveVector.x;
-    moveZ = joyMoveVector.y;
+  // 1. Smoothly interpolate visual player position to calculated physical position
+  if (physicsPos && !isNaN(physicsPos.x) && !isNaN(physicsPos.y) && !isNaN(physicsPos.z) && isFinite(physicsPos.x) && isFinite(physicsPos.y) && isFinite(physicsPos.z)) {
+    localPlayer.position.lerp(physicsPos, dt * 25);
   }
 
-  if (isLockedInPlace && !isFreeCam) {
-    // Movement disabled when anchored/locked (Only when NOT in Free Cam)
-    moveX = 0;
-    moveZ = 0;
+  // 2. Slide SW, NE, and SE Room Doors automatically based on player proximity
+  if (roomDoorA) {
+    const doorPosA = new THREE.Vector3(-MAP_BOUNDS + 8, localPlayer.position.y, MAP_BOUNDS - 14);
+    const distA = localPlayer.position.distanceTo(doorPosA);
+    let targetXA = -MAP_BOUNDS + 8;
+    if (distA < 3.5) targetXA = -MAP_BOUNDS + 3.8; 
+    roomDoorA.position.x = THREE.MathUtils.lerp(roomDoorA.position.x, targetXA, dt * 5);
+  }
+  if (roomDoorB) {
+    const doorPosB = new THREE.Vector3(MAP_BOUNDS - 8, localPlayer.position.y, -MAP_BOUNDS + 14);
+    const distB = localPlayer.position.distanceTo(doorPosB);
+    let targetXB = MAP_BOUNDS - 8;
+    if (distB < 3.5) targetXB = MAP_BOUNDS - 3.8; 
+    roomDoorB.position.x = THREE.MathUtils.lerp(roomDoorB.position.x, targetXB, dt * 5);
+  }
+  if (roomDoorC) {
+    const doorPosC = new THREE.Vector3(MAP_BOUNDS - 8, localPlayer.position.y, MAP_BOUNDS - 14);
+    const distC = localPlayer.position.distanceTo(doorPosC);
+    let targetXC = MAP_BOUNDS - 8;
+    if (distC < 3.5) targetXC = MAP_BOUNDS - 3.8; 
+    roomDoorC.position.x = THREE.MathUtils.lerp(roomDoorC.position.x, targetXC, dt * 5);
   }
 
-  // Gather all 3D colliders (Room Furniture + Server Props) for unified collision & platform standing height checks
-  const colliders = [];
-  
-  // SW Room Furniture (Scaled by 1.4x (X/Z) and 1.15x (Y) visually, 100% matching collision boundaries!)
-  colliders.push({ x: -MAP_BOUNDS + 5.6, y: 0.46, z: MAP_BOUNDS - 5.6, sx: 2.8, sy: 1.12, sz: 1.4, shape: 'box' }); // Desk Top/Legs
-  colliders.push({ x: -MAP_BOUNDS + 5.6, y: 1.38, z: MAP_BOUNDS - 5.6 - 0.28, sx: 1.12, sy: 0.78, sz: 0.28, shape: 'box' }); // Monitor
-  colliders.push({ x: -MAP_BOUNDS + 5.6, y: 0.23, z: MAP_BOUNDS - 14.0, sx: 3.36, sy: 0.66, sz: 3.08, shape: 'box' }); // Bed
-  colliders.push({ x: -MAP_BOUNDS + 5.6, y: 0.575, z: MAP_BOUNDS - 7.7, sx: 0.84, sy: 1.35, sz: 0.84, shape: 'box' }); // Gaming Chair
-  colliders.push({ x: -MAP_BOUNDS + 16.8, y: 0.8, z: MAP_BOUNDS - 5.6, sx: 1.4, sy: 1.81, sz: 1.4, shape: 'cylinder' }); // Flower Pot
-  colliders.push({ x: -MAP_BOUNDS + 11.9, y: 4.6, z: MAP_BOUNDS - 1.26, sx: 5.6, sy: 3.65, sz: 0.21, shape: 'box' }); // Huge Picture Frame
-  
-  // NE Room Furniture
-  colliders.push({ x: MAP_BOUNDS - 8.4, y: 1.61, z: -MAP_BOUNDS + 8.4, sx: 2.52, sy: 3.42, sz: 2.52, shape: 'cylinder' }); // Specimen capsule
-  colliders.push({ x: MAP_BOUNDS - 12.6, y: 4.025, z: -MAP_BOUNDS + 1.26, sx: 5.6, sy: 3.075, sz: 0.168, shape: 'box' }); // Whiteboard
-  
-  // SE Room Furniture
-  colliders.push({ x: MAP_BOUNDS - 8.4, y: 0.46, z: MAP_BOUNDS - 7.0, sx: 4.2, sy: 1.12, sz: 1.26, shape: 'box' }); // Sofa
-  colliders.push({ x: MAP_BOUNDS - 8.4, y: 0.23, z: MAP_BOUNDS - 11.2, sx: 2.24, sy: 0.66, sz: 1.26, shape: 'box' }); // Coffee table
-  
-  // Structural Columns on Outer Walls (Columns remain standard wall structure scale)
-  for (let x = -MAP_BOUNDS + 6; x < MAP_BOUNDS; x += 12) {
-    colliders.push({ x: -MAP_BOUNDS + 0.4, y: 4.0, z: x, sx: 0.8, sy: 8.0, sz: 0.8, shape: 'box' });
-    colliders.push({ x: MAP_BOUNDS - 0.4, y: 4.0, z: x, sx: 0.8, sy: 8.0, sz: 0.8, shape: 'box' });
-  }
-  
-  // Cockpit Console
-  colliders.push({ x: 0, y: 0.69, z: -MAP_BOUNDS + 7.0, sx: 8.4, sy: 1.58, sz: 2.1, shape: 'box' });
-  
-  // SW Room Walls
-  colliders.push({ x: -MAP_BOUNDS + 3, y: 4.0, z: MAP_BOUNDS - 14, sx: 6, sy: 8.0, sz: 0.4, shape: 'box' });
-  colliders.push({ x: -MAP_BOUNDS + 13, y: 4.0, z: MAP_BOUNDS - 14, sx: 6, sy: 8.0, sz: 0.4, shape: 'box' });
-  colliders.push({ x: -MAP_BOUNDS + 16, y: 4.0, z: MAP_BOUNDS - 7, sx: 0.4, sy: 8.0, sz: 14, shape: 'box' });
-  if (roomDoorA && roomDoorA.position.x > -MAP_BOUNDS + 5.5) {
-    colliders.push({ x: roomDoorA.position.x, y: 3.5, z: MAP_BOUNDS - 14, sx: 4.2, sy: 7.0, sz: 0.25, shape: 'box' });
+  // Smoothly adjust player height based on gravity direction, crouch height and lying down height
+  let targetEyeHeight = 1.4;
+  if (isLyingDown) {
+    targetEyeHeight = 0.25;
+  } else if (isCrouched) {
+    targetEyeHeight = 0.7;
   }
 
-  // NE Room Walls
-  colliders.push({ x: MAP_BOUNDS - 13, y: 4.0, z: -MAP_BOUNDS + 14, sx: 6, sy: 8.0, sz: 0.4, shape: 'box' });
-  colliders.push({ x: MAP_BOUNDS - 3, y: 4.0, z: -MAP_BOUNDS + 14, sx: 6, sy: 8.0, sz: 0.4, shape: 'box' });
-  colliders.push({ x: MAP_BOUNDS - 16, y: 4.0, z: -MAP_BOUNDS + 7, sx: 0.4, sy: 8.0, sz: 14, shape: 'box' });
-  if (roomDoorB && roomDoorB.position.x < MAP_BOUNDS - 5.5) {
-    colliders.push({ x: roomDoorB.position.x, y: 3.5, z: -MAP_BOUNDS + 14, sx: 4.2, sy: 7.0, sz: 0.25, shape: 'box' });
+  // 1인칭 카메라 천장 뚫림(외부 노출) 방쇄 하드 락
+  if (myRole === 'HUNTER' && pitchObject && localPlayer) {
+    const worldPlayerY = localPlayer.position.y;
+    const maxCameraWorldY = 7.6; // 천장 Y=8.0m 대비 0.4m 안전 마진
+    const allowedCameraWorldY = Math.min(maxCameraWorldY, worldPlayerY + targetEyeHeight);
+    const clampedEyeHeight = Math.max(0.1, allowedCameraWorldY - worldPlayerY);
+    targetEyeHeight = clampedEyeHeight;
   }
 
-  // SE Room Walls
-  colliders.push({ x: MAP_BOUNDS - 13, y: 4.0, z: MAP_BOUNDS - 14, sx: 6, sy: 8.0, sz: 0.4, shape: 'box' });
-  colliders.push({ x: MAP_BOUNDS - 3, y: 4.0, z: MAP_BOUNDS - 14, sx: 6, sy: 8.0, sz: 0.4, shape: 'box' });
-  colliders.push({ x: MAP_BOUNDS - 16, y: 4.0, z: MAP_BOUNDS - 7, sx: 0.4, sy: 8.0, sz: 14, shape: 'box' });
-  if (roomDoorC && roomDoorC.position.x < MAP_BOUNDS - 5.5) {
-    colliders.push({ x: roomDoorC.position.x, y: 3.5, z: MAP_BOUNDS - 14, sx: 4.2, sy: 7.0, sz: 0.25, shape: 'box' });
-  }
+  pitchObject.position.y = THREE.MathUtils.lerp(pitchObject.position.y, targetEyeHeight, dt * 10);
 
-  // Merge server spawn props into unified colliders list with 1.4x (X/Z) & 1.15x (Y) scale (No artificial margins)
-  clientPropsData.forEach(prop => {
-    let shape = 'box';
-    if (prop.name === 'oxygen_tank' || prop.name === 'hazmat_barrel' || prop.name === 'warning_light' || prop.name === 'hydroponic_pod') {
-      shape = 'cylinder';
-    }
-    colliders.push({
-      x: prop.x,
-      y: prop.y * 1.15, 
-      z: prop.z,
-      sx: prop.sx * 1.4,
-      sy: prop.sy * 1.15,
-      sz: prop.sz * 1.4,
-      shape: shape
-    });
-  });
-
-
-  // Calculate floor/ceiling Y bounds based on colliders (Platforming engine)
-  let groundY = 0;
-  let ceilY = 8.0;
-
-  colliders.forEach(c => {
-    const pRadius = myRole === 'CHAMELEON' ? (isLyingDown ? 0.35 : getMorphSize(myCurrentMorph.type).radius) : 0.42;
-    const halfY = c.sy / 2;
-    const topY = c.y + halfY;
-    const bottomY = c.y - halfY;
-    
-    let isInsideHorizontal = false;
-    
-    if (c.shape === 'cylinder') {
-      const dx = localPlayer.position.x - c.x;
-      const dz = localPlayer.position.z - c.z;
-      const distXZ = Math.sqrt(dx * dx + dz * dz);
-      const cRadius = c.sx / 2;
-      isInsideHorizontal = distXZ < (cRadius + pRadius);
-    } else {
-      const halfX = (c.sx / 2) + pRadius;
-      const halfZ = (c.sz / 2) + pRadius;
-      const dx = localPlayer.position.x - c.x;
-      const dz = localPlayer.position.z - c.z;
-      isInsideHorizontal = Math.abs(dx) < halfX && Math.abs(dz) < halfZ;
-    }
-    
-    if (isInsideHorizontal) {
-      // Land on top of prop/furniture in normal gravity
-      if (localPlayer.position.y >= topY - 0.25) {
-        if (topY > groundY) groundY = topY;
-      }
-      // Cling to ceiling prop in inverted gravity
-      if (localPlayer.position.y <= bottomY + 0.25) {
-        if (bottomY < ceilY) ceilY = bottomY;
-      }
-    }
-  });
-
-  if (isFreeCam) {
-    const localForward = new THREE.Vector3(0, 0, -1).applyEuler(pitchObject.rotation);
-    localForward.normalize();
-    
-    const localRight = new THREE.Vector3().crossVectors(localForward, new THREE.Vector3(0, 1, 0)).normalize();
-    
-    const camDir = new THREE.Vector3()
-      .addScaledVector(localForward, -moveZ)
-      .addScaledVector(localRight, moveX)
-      .normalize();
-      
-    const camSpeed = 12;
-    pitchObject.position.addScaledVector(camDir, camSpeed * dt);
-    
-    const maxOffset = MAP_BOUNDS * 1.5;
-    pitchObject.position.x = Math.max(-maxOffset, Math.min(maxOffset, pitchObject.position.x));
-    pitchObject.position.y = Math.max(-10, Math.min(30, pitchObject.position.y));
-    pitchObject.position.z = Math.max(-maxOffset, Math.min(maxOffset, pitchObject.position.z));
-  } else {
-    // Smoothly adjust player height based on gravity direction, crouch height and lying down height
-    let targetEyeHeight = 1.4;
-    if (isLyingDown) {
-      targetEyeHeight = 0.25;
-    } else if (isCrouched) {
-      targetEyeHeight = 0.7;
-    }
-    pitchObject.position.y = THREE.MathUtils.lerp(pitchObject.position.y, targetEyeHeight, dt * 10);
-  }
-
-  // Rotate localPlayer model if lying down (rotate X-axis by 90 degrees to lie flat on back/stomach)
+  // Rotate localPlayer model if lying down
   if (localPlayerModel) {
     const starBody = localPlayerModel.getObjectByName('star_body');
     if (starBody) {
@@ -2779,73 +4233,11 @@ function update(dt) {
     }
   }
 
-  let playerYTarget = gravityDir === 1 ? groundY : ceilY - 1.4;
-
-  if (myRole === 'HUNTER') {
-    if (!isFreeCam) {
-      // 1. Gravity physics for Hunter (Jump & Fall)
-      velocityY -= 20.0 * dt; // Gravity acceleration
-      localPlayer.position.y += velocityY * dt;
-      
-      const groundLevel = 0; // Standing flat ground height
-      if (localPlayer.position.y <= groundLevel) {
-        localPlayer.position.y = groundLevel;
-        velocityY = 0;
-        isGrounded = true;
-      }
-    }
-  } else {
-    // 2. Flight & float physics for Chameleon (Original Spacebar flight)
-    if (isClimbing && !isLockedInPlace && !isFreeCam) {
-      localPlayer.position.y += gravityDir * 6.0 * dt;
-      localPlayer.position.y = Math.min(8.0 - 1.4, Math.max(0, localPlayer.position.y));
-    } else if (isDescending && !isLockedInPlace && !isFreeCam) {
-      localPlayer.position.y -= gravityDir * 6.0 * dt;
-      localPlayer.position.y = Math.min(8.0 - 1.4, Math.max(groundY, localPlayer.position.y));
-    } else if (!isLockedInPlace && !isFreeCam) {
-      // Maintain floating height on key release, only land if sinking below groundY
-      if (localPlayer.position.y < groundY) {
-        localPlayer.position.y = THREE.MathUtils.lerp(localPlayer.position.y, groundY, dt * 10);
-      }
-      if (localPlayer.position.y > 8.0 - 1.4) {
-        localPlayer.position.y = 8.0 - 1.4;
-      }
-    }
-  }
-
-  // Slide SW, NE, and SE Room Doors automatically based on player proximity
-  if (localPlayer) {
-    // Door A (SW)
-    if (roomDoorA) {
-      const doorPosA = new THREE.Vector3(-MAP_BOUNDS + 8, localPlayer.position.y, MAP_BOUNDS - 14);
-      const distA = localPlayer.position.distanceTo(doorPosA);
-      let targetXA = -MAP_BOUNDS + 8;
-      if (distA < 3.5) targetXA = -MAP_BOUNDS + 3.8; 
-      roomDoorA.position.x = THREE.MathUtils.lerp(roomDoorA.position.x, targetXA, dt * 5);
-    }
-    // Door B (NE)
-    if (roomDoorB) {
-      const doorPosB = new THREE.Vector3(MAP_BOUNDS - 8, localPlayer.position.y, -MAP_BOUNDS + 14);
-      const distB = localPlayer.position.distanceTo(doorPosB);
-      let targetXB = MAP_BOUNDS - 8;
-      if (distB < 3.5) targetXB = MAP_BOUNDS - 3.8; 
-      roomDoorB.position.x = THREE.MathUtils.lerp(roomDoorB.position.x, targetXB, dt * 5);
-    }
-    // Door C (SE)
-    if (roomDoorC) {
-      const doorPosC = new THREE.Vector3(MAP_BOUNDS - 8, localPlayer.position.y, MAP_BOUNDS - 14);
-      const distC = localPlayer.position.distanceTo(doorPosC);
-      let targetXC = MAP_BOUNDS - 8;
-      if (distC < 3.5) targetXC = MAP_BOUNDS - 3.8; 
-      roomDoorC.position.x = THREE.MathUtils.lerp(roomDoorC.position.x, targetXC, dt * 5);
-    }
-
-    // Animate local walking motion
-    const model = localPlayer.getObjectByName('model');
-    if (model) {
-      const isMoving = (moveX !== 0 || moveZ !== 0) && !isLockedInPlace && !isDead && !isFreeCam;
-      animateMannequinWalk(model, isMoving, isLyingDown);
-    }
+  // Animate local walking motion
+  const model = localPlayer.getObjectByName('model');
+  if (model) {
+    const isMoving = (keysPressed['KeyW'] || keysPressed['KeyS'] || keysPressed['KeyA'] || keysPressed['KeyD'] || keysPressed['ArrowUp'] || keysPressed['ArrowDown'] || keysPressed['ArrowLeft'] || keysPressed['ArrowRight'] || isJoyActive) && !isLockedInPlace && !isFreeCam;
+    animateMannequinWalk(model, isMoving, isLyingDown);
   }
 
   // Animate remote walking motions
@@ -2853,157 +4245,59 @@ function update(dt) {
     const remote = remotePlayers[id];
     if (remote) {
       const model = remote.getObjectByName('model');
-      if (model && remote.userData.lastPos) {
-        const distMoved = remote.position.distanceTo(remote.userData.lastPos);
-        const isMoving = distMoved > 0.005;
+      if (model) {
         const rpLying = remote.userData.isLyingDown || false;
-        animateMannequinWalk(model, isMoving, rpLying);
-        remote.userData.lastPos.copy(remote.position);
+        
+        // Rotate remote player star body or mesh if lying down
+        const starBody = model.getObjectByName('star_body');
+        if (starBody) {
+          const targetRotX = rpLying ? Math.PI / 2 : 0;
+          const targetPosY = rpLying ? 0.001 : 0.65;
+          starBody.rotation.x = THREE.MathUtils.lerp(starBody.rotation.x, targetRotX, dt * 8);
+          starBody.position.y = THREE.MathUtils.lerp(starBody.position.y, targetPosY, dt * 8);
+        } else {
+          // If morphed into a prop (no star_body), rotate the entire model mesh to lie flat
+          const targetRotX = rpLying ? Math.PI / 2 : 0;
+          model.rotation.x = THREE.MathUtils.lerp(model.rotation.x, targetRotX, dt * 8);
+        }
+
+        if (remote.userData.lastPos) {
+          const isMoving = remote.userData.isMoving || false;
+          animateMannequinWalk(model, isMoving, rpLying);
+          remote.userData.lastPos.copy(remote.position);
+        }
       }
     }
   });
 
-  if ((moveX !== 0 || moveZ !== 0) && !isHunterFrozen && !isLockedInPlace && !isFreeCam) {
-    const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(localPlayer.quaternion);
-    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(localPlayer.quaternion);
-    
-    forward.y = 0;
-    right.y = 0;
-    forward.normalize();
-    right.normalize();
-
-    let dir;
-    if (isJoyActive) {
-      dir = new THREE.Vector3()
-        .addScaledVector(forward, -moveZ) 
-        .addScaledVector(right, moveX);
-    } else {
-      dir = new THREE.Vector3()
-        .addScaledVector(forward, -moveZ)
-        .addScaledVector(right, moveX)
-        .normalize();
-    }
-
-    const normalSpeed = myRole === 'CHAMELEON' && myCurrentMorph.type !== 'default' ? 6.5 : 10;
-    const speed = isCrouched ? normalSpeed * 0.5 : normalSpeed;
-    localPlayer.position.addScaledVector(dir, speed * dt);
-  }
-
-  // Dynamic 3D collision checking utility function (Runs EVERY frame)
-  function checkAndResolve3DCollision(c) {
-    // Zero-gap configuration: set player collision margin to 0.01 for absolute visual contact!
-    const pRadius = 0.01; 
-    
-    if (c.shape === 'cylinder') {
-      const dx = localPlayer.position.x - c.x;
-      const dz = localPlayer.position.z - c.z;
-      const distXZ = Math.sqrt(dx * dx + dz * dz);
-      
-      const cRadius = c.sx / 2; // Cylinder radius
-      const halfY = c.sy / 2;
-      
-      const playerMinY = localPlayer.position.y;
-      const playerMaxY = localPlayer.position.y + 1.4;
-      const boxMinY = c.y - halfY;
-      const boxMaxY = c.y + halfY;
-      
-      if (playerMinY < boxMaxY && playerMaxY > boxMinY) {
-        if (playerMinY < boxMaxY - 0.08) {
-          // Zero-gap cylinder snap: if inside or very close (within 0.05m), snap flush to cRadius!
-          if (distXZ < cRadius + 0.05) {
-            const angle = Math.atan2(dz, dx);
-            localPlayer.position.x = c.x + Math.cos(angle) * cRadius;
-            localPlayer.position.z = c.z + Math.sin(angle) * cRadius;
-          }
-        }
-      }
-    } else {
-      const halfX = c.sx / 2;
-      const halfZ = c.sz / 2;
-      const halfY = c.sy / 2;
-      
-      const dx = localPlayer.position.x - c.x;
-      const dz = localPlayer.position.z - c.z;
-      
-      // Execute check when player is in close proximity of the box (within 0.05m margin)
-      if (Math.abs(dx) < halfX + 0.05 && Math.abs(dz) < halfZ + 0.05) {
-        const playerMinY = localPlayer.position.y;
-        const playerMaxY = localPlayer.position.y + 1.4;
-        const boxMinY = c.y - halfY;
-        const boxMaxY = c.y + halfY;
-        
-        if (playerMinY < boxMaxY && playerMaxY > boxMinY) {
-          if (playerMinY < boxMaxY - 0.08) {
-            // Absolute zero-gap snap clamp: snap localPlayer position strictly flush to the box surface!
-            const overlapX = (halfX + 0.05) - Math.abs(dx);
-            const overlapZ = (halfZ + 0.05) - Math.abs(dz);
-            if (overlapX < overlapZ) {
-              localPlayer.position.x = c.x + (dx > 0 ? 1 : -1) * halfX;
-            } else {
-              localPlayer.position.z = c.z + (dz > 0 ? 1 : -1) * halfZ;
-            }
-          }
-        }
-      }
-    }
-  }
-
-  // Resolve collisions with all active colliders (Skip if player is locked/stuck to prevent collision pushback gap!)
-  if (!isLockedInPlace) {
-    colliders.forEach(c => {
-      checkAndResolve3DCollision(c);
-    });
-  }
-
-  // 6. Central Reactor Core boundary collision (cylindrical snap clamp for absolute zero-gap!)
-  if (!isLockedInPlace) {
-    const distToCore = Math.sqrt(localPlayer.position.x * localPlayer.position.x + localPlayer.position.z * localPlayer.position.z);
-    const reactorRadius = 1.6; // Core cylinder radius
-    // When within 0.05m outer margin, snap player position strictly flush to reactor surface!
-    if (distToCore < reactorRadius + 0.05) {
-      const angle = Math.atan2(localPlayer.position.z, localPlayer.position.x);
-      localPlayer.position.x = Math.cos(angle) * reactorRadius;
-      localPlayer.position.z = Math.sin(angle) * reactorRadius;
-    }
-  }
-
-  // Clamp boundaries strictly inside outer walls (Tuned margin for absolute flush zero-gap for Chameleon)
-  const wallMargin = myRole === 'CHAMELEON' ? (isLyingDown ? 0.35 : getMorphSize(myCurrentMorph.type).radius) : 1.6;
-  localPlayer.position.x = Math.max(-MAP_BOUNDS + wallMargin, Math.min(MAP_BOUNDS - wallMargin, localPlayer.position.x));
-  localPlayer.position.z = Math.max(-MAP_BOUNDS + wallMargin, Math.min(MAP_BOUNDS - wallMargin, localPlayer.position.z));
-
-  // 2. High-voltage wires hit checking
+  // Vent teleport spark explosion and high-voltage wires visual hit trigger
   exposedWires.forEach(wire => {
     const dx = localPlayer.position.x - wire.position.x;
     const dz = localPlayer.position.z - wire.position.z;
     const distXZ = Math.sqrt(dx*dx + dz*dz);
-    if (distXZ < 1.0) {
-      hunterHp = Math.max(0, hunterHp - 20 * dt);
-      updateHunterHP_UI();
+    if (distXZ < 1.0 && Math.random() < 0.2) {
       createExplosion(localPlayer.position.clone().add(new THREE.Vector3(0, 0.5, 0)), 0xfff01f, 2);
     }
   });
-
-  // 3. Ventilation Portals interaction
+  
   vents.forEach((vent, index) => {
     const dist = localPlayer.position.distanceTo(vent.position);
-    if (dist < 1.5) {
-      const destIndex = index === 0 ? 1 : 0;
-      const destination = vents[destIndex].position.clone();
-      destination.x += index === 0 ? -2.0 : 2.0; 
-      localPlayer.position.copy(destination);
-      createExplosion(localPlayer.position.clone(), 0x39ff14, 15);
+    if (dist < 1.5 && Math.random() < 0.1) {
+      createExplosion(localPlayer.position.clone(), 0x39ff14, 2);
     }
   });
 
-  // Sync to server
+  const isLocalMoving = (keysPressed['KeyW'] || keysPressed['KeyS'] || keysPressed['KeyA'] || keysPressed['KeyD'] || keysPressed['ArrowUp'] || keysPressed['ArrowDown'] || keysPressed['ArrowLeft'] || keysPressed['ArrowRight'] || isJoyActive) && !isLockedInPlace && !isFreeCam;
+
+  // Sync to server using the valid physical position
   socket.emit('move', {
-    x: localPlayer.position.x,
-    y: localPlayer.position.y,
-    z: localPlayer.position.z,
+    x: physicsPos.x,
+    y: physicsPos.y,
+    z: physicsPos.z,
     rotationY: localPlayer.rotation.y,
     isCrouched: isCrouched,
-    isLyingDown: isLyingDown
+    isLyingDown: isLyingDown,
+    isMoving: isLocalMoving
   });
 
   if (myRole === 'CHAMELEON') {
@@ -3033,94 +4327,742 @@ function update(dt) {
       }
     }
   }
+}
 
-  // 4. Smooth barrel roll camera rotation transition for gravity shifts
-  const targetRoll = gravityDir === 1 ? 0 : Math.PI;
-  cameraRoll = THREE.MathUtils.lerp(cameraRoll, targetRoll, dt * 5);
-  camera.rotation.z = cameraRoll;
+// Fixed Update physics loop
+function fixedUpdate(fixedDt) {
+  if (gameState !== 'PLAYING' || !localPlayer || isDead || isGameFrozen) return;
 
-  // 5. Dynamic Squishy jelly bounce scale loop (only when moving!)
-  const time = clock.getElapsedTime();
-  const isMoving = (moveX !== 0 || moveZ !== 0) && !isHunterFrozen && !isFreeCam;
-  let targetScaleY = isMoving ? 1.0 + Math.sin(time * 16) * 0.14 : 1.0;
-  const targetScaleXZ = isMoving ? 1.0 - Math.sin(time * 16) * 0.07 : 1.0;
-  
-  if (isCrouched) {
-    targetScaleY *= 0.5; // fold character in half!
+  // --- 헌터 하이 점프 패드 물리 처리 (Hunter Bounce Pad Physics) ---
+  if (myRole === 'HUNTER' && !isDead) {
+    const pads = [
+      { x: 0, z: -7.2 },
+      { x: 0, z: 7.2 }
+    ];
+    
+    pads.forEach(pad => {
+      const dx = physicsPos.x - pad.x;
+      const dz = physicsPos.z - pad.z;
+      const dist2D = Math.sqrt(dx * dx + dz * dz);
+      
+      if (dist2D < 0.9 && physicsPos.y <= 0.15) {
+        velocityY = 17.2; 
+        isGrounded = false;
+        
+        createExplosion(new THREE.Vector3(pad.x, 0.1, pad.z), 0xffea00, 20);
+        addChatMessage('SYSTEM', '⚡ 하이 점프 패드 작동! 수직 급상승합니다.', '#ffaa00');
+      }
+    });
   }
 
-  if (localPlayerModel && myCurrentMorph.type === 'default') {
-    localPlayerModel.scale.y = THREE.MathUtils.lerp(localPlayerModel.scale.y, targetScaleY, dt * 10);
-    localPlayerModel.scale.x = THREE.MathUtils.lerp(localPlayerModel.scale.x, targetScaleXZ, dt * 10);
-    localPlayerModel.scale.z = THREE.MathUtils.lerp(localPlayerModel.scale.z, targetScaleXZ, dt * 10);
+  updateDollPhysics(fixedDt);
+
+  if (isFreeCam) {
+    const camSpeed = 15.0; // Fly speed
+    if (keysPressed['KeyW'] || keysPressed['ArrowUp']) camera.translateZ(-camSpeed * fixedDt);
+    if (keysPressed['KeyS'] || keysPressed['ArrowDown']) camera.translateZ(camSpeed * fixedDt);
+    if (keysPressed['KeyA'] || keysPressed['ArrowLeft']) camera.translateX(-camSpeed * fixedDt);
+    if (keysPressed['KeyD'] || keysPressed['ArrowRight']) camera.translateX(camSpeed * fixedDt);
+
+    // Clamp spec camera inside spaceship outer boundaries
+    const worldCam = new THREE.Vector3();
+    camera.getWorldPosition(worldCam);
+    const cMargin = 0.3;
+    const cx = Math.max(-MAP_BOUNDS + cMargin, Math.min(MAP_BOUNDS - cMargin, worldCam.x));
+    const cz = Math.max(-MAP_BOUNDS + cMargin, Math.min(MAP_BOUNDS - cMargin, worldCam.z));
+    const cy = Math.max(0.1, Math.min(8.0 - 0.1, worldCam.y));
+
+    if (cx !== worldCam.x || cz !== worldCam.z || cy !== worldCam.y) {
+      if (camera.parent) {
+        const localPos = camera.parent.worldToLocal(new THREE.Vector3(cx, cy, cz));
+        camera.position.copy(localPos);
+      }
+    }
+    return; // Exit fixedUpdate early so player physics is not run while in Free Cam
   }
 
-  // Clamp camera position inside map boundaries to prevent moving outside walls when stuck (Reset relative offset first to avoid feedback drift)
-  if (localPlayer) {
-    if (isFreeCam) {
-      camera.position.set(0, 0, 0); // Spectator view centered on pitchObject
+  const isHunterFrozen = (myRole === 'HUNTER' && hunterHp <= 0);
+
+  // Keyboard Movement Vector
+  let moveX = 0;
+  let moveZ = 0;
+
+  if (keysPressed['KeyW'] || keysPressed['ArrowUp']) moveZ -= 1;
+  if (keysPressed['KeyS'] || keysPressed['ArrowDown']) moveZ += 1;
+  if (keysPressed['KeyA'] || keysPressed['ArrowLeft']) moveX -= 1;
+  if (keysPressed['KeyD'] || keysPressed['ArrowRight']) moveX += 1;
+
+  if (isJoyActive) {
+    moveX = joyMoveVector.x;
+    moveZ = joyMoveVector.y;
+  }
+
+  if (isLockedInPlace && !isFreeCam) {
+    // Movement disabled when anchored/locked (Only when NOT in Free Cam)
+    moveX = 0;
+    moveZ = 0;
+  }
+
+  if (isInputLockedByFreeCam) {
+    // Input lock delay: ignore all movements for 100ms when returning to player camera
+    moveX = 0;
+    moveZ = 0;
+  }
+
+  // 1. Calculate floor/ceiling Y bounds using vertical Raycasts against collidableObjects (AABB proxy meshes)
+  let groundY = 0;
+  let ceilY = 8.0;
+
+  // Downward raycast to find ground platform Y
+  const downRay = new THREE.Raycaster();
+  downRay.set(
+    new THREE.Vector3(physicsPos.x, physicsPos.y + 0.65, physicsPos.z),
+    new THREE.Vector3(0, -1, 0)
+  );
+  downRay.near = 0;
+  downRay.far = 10.0;
+  const downIntersects = downRay.intersectObjects(collidableObjects, true);
+  if (downIntersects.length > 0) {
+    groundY = downIntersects[0].point.y;
+  }
+
+  // Upward raycast to find ceiling platform Y
+  const upRay = new THREE.Raycaster();
+  upRay.set(
+    new THREE.Vector3(physicsPos.x, physicsPos.y + 0.65, physicsPos.z),
+    new THREE.Vector3(0, 1, 0)
+  );
+  upRay.near = 0;
+  upRay.far = 10.0;
+  const upIntersects = upRay.intersectObjects(collidableObjects, true);
+  if (upIntersects.length > 0) {
+    ceilY = upIntersects[0].point.y;
+  }
+
+  if (!isFreeCam) {
+    if (myRole === 'HUNTER') {
+      // 2. Gravity physics for Hunter (Jump & Fall)
+      velocityY -= 20.0 * fixedDt; // Gravity acceleration
+      physicsPos.y += velocityY * fixedDt;
+      
+      const groundLevel = Math.max(0.0, groundY); // Standing flat ground or platform height
+      if (physicsPos.y <= groundLevel) {
+        physicsPos.y = groundLevel;
+        velocityY = 0;
+        isGrounded = true;
+      }
     } else {
-      if (myRole === 'CHAMELEON') {
-        camera.position.set(0, 0.4, 3.2); // Reset to base 3rd person offset
+      // Chameleon: isFlying 상태일 때는 공중 부양(Hovering) 물리 적용!
+      const safeCeilY = Math.max(0.0, ceilY - 1.4);
+      const safeGroundY = Math.max(0.0, groundY);
+      
+      if (isFlying) {
+        velocityY = 0;
+        isGrounded = false;
+        
+        if (isClimbing && !isLockedInPlace) {
+          physicsPos.y += gravityDir * 6.0 * fixedDt;
+          if (physicsPos.y > safeCeilY) physicsPos.y = safeCeilY;
+        } else if (isDescending && !isLockedInPlace) {
+          physicsPos.y -= gravityDir * 6.0 * fixedDt;
+          if (physicsPos.y <= safeGroundY) {
+            physicsPos.y = safeGroundY;
+            isGrounded = true;
+            isFlying = false; // 바닥/플랫폼에 닿으면 비행 모드 자동 OFF 및 걷기 모드 진입!
+          }
+        }
       } else {
-        camera.position.set(0, 0, 0); // Reset to base 1st person offset
+        // 일반 지상 모드: 헌터와 동일한 점프/낙하 중력 물리 적용!
+        velocityY -= 20.0 * fixedDt; // 일반 중력 가속도
+        physicsPos.y += velocityY * fixedDt;
+
+        const groundLevel = Math.max(0.0, groundY);
+        if (physicsPos.y <= groundLevel) {
+          physicsPos.y = groundLevel;
+          velocityY = 0;
+          isGrounded = true;
+        } else {
+          isGrounded = false;
+        }
+      }
+      
+      // Strict ceiling bounds check
+      if (physicsPos.y > safeCeilY) {
+        physicsPos.y = safeCeilY;
+        if (velocityY > 0) velocityY = 0;
+      }
+    }
+    // Final security guard to guarantee player is never under the floor
+    physicsPos.y = Math.max(0.0, physicsPos.y);
+  }
+
+  // 3. Horizontal movement + Raycast sweep and slide using cached collidableObjects (Optimized: runs ONLY when moving!)
+  if ((moveX !== 0 || moveZ !== 0) && !isHunterFrozen && !isLockedInPlace && !isFreeCam) {
+    const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(localPlayer.quaternion);
+    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(localPlayer.quaternion);
+    
+    forward.y = 0;
+    right.y = 0;
+    forward.normalize();
+    right.normalize();
+
+    let dir;
+    if (isJoyActive) {
+      dir = new THREE.Vector3()
+        .addScaledVector(forward, -moveZ) 
+        .addScaledVector(right, moveX);
+    } else {
+      dir = new THREE.Vector3()
+        .addScaledVector(forward, -moveZ)
+        .addScaledVector(right, moveX)
+        .normalize();
+    }
+
+    const normalSpeed = myRole === 'CHAMELEON' && myCurrentMorph.type !== 'default' ? 6.5 : 10;
+    const speed = isCrouched ? normalSpeed * 0.5 : normalSpeed;
+    let moveDist = speed * fixedDt;
+    const radius = myRole === 'CHAMELEON' ? 0.1 : 0.42;
+    const contactOffset = 0.001;
+
+    let currentPos = physicsPos.clone();
+    let currentDir = dir.clone();
+    let remainingDist = moveDist;
+
+    // Execute 2-iteration raycasting sweep and slide collision algorithm
+    for (let iter = 0; iter < 2; iter++) {
+      if (remainingDist <= 0.001) break;
+
+      let closestHit = null;
+      let closestDist = Infinity;
+      const heights = [0.2, 0.9, 1.8];
+
+      for (const h of heights) {
+        const origin = new THREE.Vector3(currentPos.x, currentPos.y + h, currentPos.z);
+        const moveRay = new THREE.Raycaster();
+        moveRay.set(origin, currentDir);
+        moveRay.near = 0;
+        moveRay.far = radius + remainingDist + 0.05;
+
+        const intersects = moveRay.intersectObjects(collidableObjects, true);
+        if (intersects.length > 0) {
+          const hit = intersects[0];
+          if (hit.distance < closestDist) {
+            closestDist = hit.distance;
+            closestHit = hit;
+          }
+        }
       }
 
-      const camWorld = new THREE.Vector3();
-      camera.getWorldPosition(camWorld);
-      
-      // Strict bounding box clamp on camera world position
-      const border = 0.8; // Safe padding inside wall meshes
-      let clamped = false;
-      let cx = camWorld.x;
-      let cy = camWorld.y;
-      let cz = camWorld.z;
-      if (cx < -MAP_BOUNDS + border) { cx = -MAP_BOUNDS + border; clamped = true; }
-      if (cx > MAP_BOUNDS - border) { cx = MAP_BOUNDS - border; clamped = true; }
-      if (cz < -MAP_BOUNDS + border) { cz = -MAP_BOUNDS + border; clamped = true; }
-      if (cz > MAP_BOUNDS - border) { cz = MAP_BOUNDS - border; clamped = true; }
-      
-      // Prevent camera from clipping through ceiling (Max height Y = 8.0 - border) and ground
-      if (cy > 8.0 - border) { cy = 8.0 - border; clamped = true; }
-      if (cy < 0.1) { cy = 0.1; clamped = true; }
-      
-      if (clamped) {
-        camWorld.set(cx, cy, cz);
-        // Transform back to relative local camera coordinates
-        const localCam = camWorld.clone().applyMatrix4(localPlayer.matrixWorld.clone().invert());
-        camera.position.copy(localCam);
+      if (closestHit) {
+        const hit = closestHit;
+        let snapPos;
+        let worldNormal = null;
+
+        if (hit.face) {
+          worldNormal = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
+          worldNormal.y = 0;
+          worldNormal.normalize();
+          snapPos = hit.point.clone().addScaledVector(worldNormal, radius + contactOffset);
+        } else {
+          snapPos = hit.point.clone().subScaledVector(currentDir, radius + contactOffset);
+        }
+
+        // Coordinate validity check!
+        if (snapPos && !isNaN(snapPos.x) && !isNaN(snapPos.y) && !isNaN(snapPos.z) && isFinite(snapPos.x) && isFinite(snapPos.y) && isFinite(snapPos.z)) {
+          currentPos.x = snapPos.x;
+          currentPos.z = snapPos.z;
+        }
+
+        if (worldNormal) {
+          const slideDir = currentDir.clone().projectOnPlane(worldNormal).normalize();
+          const dot = currentDir.dot(slideDir);
+          // Low friction sliding: use Math.sqrt(dot) to keep more speed during sliding
+          remainingDist = remainingDist * Math.sqrt(Math.max(0, dot));
+          currentDir.copy(slideDir);
+        } else {
+          break;
+        }
+      } else {
+        currentPos.addScaledVector(currentDir, remainingDist);
+        break;
       }
+    }
+
+    // Coordinate validity check!
+    if (currentPos && !isNaN(currentPos.x) && !isNaN(currentPos.y) && !isNaN(currentPos.z) && isFinite(currentPos.x) && isFinite(currentPos.y) && isFinite(currentPos.z)) {
+      physicsPos.x = currentPos.x;
+      physicsPos.z = currentPos.z;
     }
   }
 
-  // Synced remote squishy updates
-  Object.keys(remotePlayers).forEach(id => {
-    const rp = remotePlayers[id];
-    const rpModel = rp.getObjectByName('model');
-    if (rpModel) {
-      const star = rpModel.getObjectByName('star_body');
-      if (star) {
-        const rpCrouched = rp.userData.isCrouched || false;
-        const rpLying = rp.userData.isLyingDown || false;
-        
-        let targetYScale = 1.0;
-        let targetXRot = 0;
-        let targetYPos = 0.65;
-        
-        if (rpLying) {
-          targetXRot = Math.PI / 2; // Lie flat on back/stomach!
-          targetYPos = 0.001;
+  // 캐릭터 사물 파묻힘(Clipping) 오류를 100% 방쇄하는 물리 압출 척력 락 (Static Collision Repulsion Lock)
+  if (!isHunterFrozen && !isLockedInPlace && !isFreeCam) {
+    const charRadius = (myRole === 'CHAMELEON' ? 0.1 : 0.42) * 1.35; // 1.35x Early-Detection Margin Buffer to prevent any clipping/overlap
+    collidersList.forEach(c => {
+      if (c.isDoor) return;
+      
+      const charBottom = physicsPos.y;
+      const charTop = physicsPos.y + 1.3;
+      const cBottom = c.y - c.sy / 2;
+      const cTop = c.y + c.sy / 2;
+      
+      // 윗면 마진 0.05m 보안: 지붕 바로 위 혹은 위에 딛고 있는 경우 수평 압출을 타지 않고 윗면 딛기로 흐름 유지!
+      if (charTop < cBottom || charBottom >= (cTop - 0.05)) return;
+      
+      if (c.shape === 'cylinder') {
+        const dx = physicsPos.x - c.x;
+        const dz = physicsPos.z - c.z;
+        const dist = Math.sqrt(dx * dx + dz * dz);
+        const minDist = (c.sx / 2) + charRadius;
+        if (dist < minDist) {
+          const overlap = minDist - dist;
+          const pushX = dist > 0.01 ? (dx / dist) * overlap : 1.0 * overlap;
+          const pushZ = dist > 0.01 ? (dz / dist) * overlap : 0.0 * overlap;
+          physicsPos.x += pushX;
+          physicsPos.z += pushZ;
         }
-        if (rpCrouched) {
-          targetYScale = 0.5; // fold in half
-        }
+      } else {
+        const halfX = c.sx / 2;
+        const halfZ = c.sz / 2;
         
-        star.rotation.x = THREE.MathUtils.lerp(star.rotation.x, targetXRot, dt * 8);
-        star.position.y = THREE.MathUtils.lerp(star.position.y, targetYPos, dt * 8);
-        rpModel.scale.y = THREE.MathUtils.lerp(rpModel.scale.y, targetYScale, dt * 10);
+        const minX = c.x - halfX - charRadius;
+        const maxX = c.x + halfX + charRadius;
+        const minZ = c.z - halfZ - charRadius;
+        const maxZ = c.z + halfZ + charRadius;
+        
+        if (physicsPos.x > minX && physicsPos.x < maxX &&
+            physicsPos.z > minZ && physicsPos.z < maxZ) {
+          const distL = physicsPos.x - minX;
+          const distR = maxX - physicsPos.x;
+          const distB = physicsPos.z - minZ;
+          const distF = maxZ - physicsPos.z;
+          
+          const minDist = Math.min(distL, distR, distB, distF);
+          if (minDist === distL) physicsPos.x = minX;
+          else if (minDist === distR) physicsPos.x = maxX;
+          else if (minDist === distB) physicsPos.z = minZ;
+          else physicsPos.z = maxZ;
+        }
+      }
+    });
+  }
+
+  // Clamp boundaries strictly inside outer walls (Tuned margin for absolute flush zero-gap for Chameleon)
+  const wallMargin = myRole === 'CHAMELEON' ? 0.01 : 1.6;
+  const clampedX = Math.max(-MAP_BOUNDS + wallMargin, Math.min(MAP_BOUNDS - wallMargin, physicsPos.x));
+  const clampedZ = Math.max(-MAP_BOUNDS + wallMargin, Math.min(MAP_BOUNDS - wallMargin, physicsPos.z));
+  
+  if (!isNaN(clampedX) && isFinite(clampedX)) physicsPos.x = clampedX;
+  if (!isNaN(clampedZ) && isFinite(clampedZ)) physicsPos.z = clampedZ;
+
+
+  // 4. High-voltage wires hit checking
+  exposedWires.forEach(wire => {
+    const dx = physicsPos.x - wire.position.x;
+    const dz = physicsPos.z - wire.position.z;
+    const distXZ = Math.sqrt(dx*dx + dz*dz);
+    if (distXZ < 1.0) {
+      hunterHp = Math.max(0, hunterHp - 20 * fixedDt);
+      updateHunterHP_UI();
+    }
+  });
+
+  // 5. Ventilation Portals interaction
+  vents.forEach((vent, index) => {
+    const dist = physicsPos.distanceTo(vent.position);
+    if (dist < 1.5) {
+      const destIndex = index === 0 ? 1 : 0;
+      const destination = vents[destIndex].position.clone();
+      destination.x += index === 0 ? -2.0 : 2.0; 
+      
+      // Coordinate validity check!
+      if (destination && !isNaN(destination.x) && !isNaN(destination.y) && !isNaN(destination.z) && isFinite(destination.x) && isFinite(destination.y) && isFinite(destination.z)) {
+        physicsPos.copy(destination);
       }
     }
   });
+}
+
+function updateDollPhysics(dt) {
+  if (!dollsData || dollsData.length === 0) return;
+
+  // 헌터(방 관리자 또는 원격 플레이어)의 3D 위치 추적
+  let hunterPos = null;
+  if (myRole === 'HUNTER' && localPlayer) {
+    hunterPos = physicsPos;
+  } else {
+    Object.values(remotePlayers).forEach(p => {
+      if (p && p.userData.role === 'HUNTER') {
+        hunterPos = p.position;
+      }
+    });
+  }
+
+  const pileCenterX = -10.0;
+  const pileCenterZ = 8.0;
+
+  dollsData.forEach((d) => {
+    // 1. 레이캐스트를 통한 실제 바닥 표면 높이 탐색 (Y축 뚫림 방쇄 및 CCD)
+    const raycaster = new THREE.Raycaster();
+    const downDir = new THREE.Vector3(0, -1, 0);
+    const origin = new THREE.Vector3(d.x, 10.0, d.z);
+    raycaster.set(origin, downDir);
+    
+    const floorMesh = scene.getObjectByName('floor_mesh');
+    let groundY = 0;
+    if (floorMesh) {
+      const intersects = raycaster.intersectObject(floorMesh);
+      if (intersects.length > 0) {
+        groundY = intersects[0].point.y;
+      }
+    }
+
+    // 헌터와의 3D 거리 계산 및 척력(AddForce) 주입
+    let distToHunter = Infinity;
+    if (hunterPos) {
+      const dx = d.x - hunterPos.x;
+      const dy = d.y - hunterPos.y;
+      const dz = d.z - hunterPos.z;
+      distToHunter = Math.sqrt(dx * dx + dy * dy + dz * dz);
+      
+      // 헌터의 물리 충돌 반경(1.8m) 이내 진입 시 강체 활성화 및 척력 폭발
+      if (distToHunter < 1.8) {
+        d.isDynamic = true;
+        
+        // 헌터로부터 멀어지는 방향 벡터 계산
+        const fDx = d.x - hunterPos.x;
+        const fDz = d.z - hunterPos.z;
+        const len = Math.sqrt(fDx * fDx + fDz * fDz);
+        const pushDirX = len > 0.01 ? fDx / len : (Math.random() - 0.5);
+        const pushDirZ = len > 0.01 ? fDz / len : (Math.random() - 0.5);
+        
+        // 척력 적용: 양옆으로 퍼지고 위로 팝콘처럼 튀는 연출
+        const forceMagnitude = (1.8 - distToHunter) * 12.0;
+        d.vx += pushDirX * forceMagnitude;
+        d.vz += pushDirZ * forceMagnitude;
+        if (d.canJump && d.y - groundY < 0.2) {
+          d.vy += (1.8 - distToHunter) * 6.0; // 10%의 canJump 활성 인형만 공중 부양 척력 허용
+        }
+      }
+    }
+
+    // 2. 동적 물리 연산 (Dynamic Rigidbody 시뮬레이션)
+    if (d.isDynamic) {
+      // 3D 중력 가산
+      d.vy -= 9.8 * dt;
+      
+      // 좌표 갱신
+      d.x += d.vx * dt;
+      d.y += d.vy * dt;
+      d.z += d.vz * dt;
+      
+      // 선형 감속 저항 (마찰력)
+      d.vx *= Math.max(0, 1 - 3.5 * dt);
+      d.vz *= Math.max(0, 1 - 3.5 * dt);
+      
+      // 맵 외곽 끝 바운더리 체크 (MAP_BOUNDS = 20 이며, 마진 0.5 적용하여 낙사/이탈 방쇄)
+      const boundsLimit = 19.5;
+      if (d.x < -boundsLimit) { d.x = -boundsLimit; d.vx = -d.vx * 0.2; }
+      if (d.x > boundsLimit) { d.x = boundsLimit; d.vx = -d.vx * 0.2; }
+      if (d.z < -boundsLimit) { d.z = -boundsLimit; d.vz = -d.vz * 0.2; }
+      if (d.z > boundsLimit) { d.z = boundsLimit; d.vz = -d.vz * 0.2; }
+      
+      // 육각 패턴 플랫폼 가상 Solid Barrier 반사 (인형 구르기 플랫폼 진입 완전 차단)
+      if (chameleonZones.length > 0) {
+        const zone = chameleonZones[0];
+        const minX = zone.x - zone.r;
+        const maxX = zone.x + zone.r;
+        const minZ = zone.z - zone.r;
+        const maxZ = zone.z + zone.r;
+        
+        if (d.x >= minX && d.x <= maxX && d.z >= minZ && d.z <= maxZ) {
+          const dx = d.x - zone.x;
+          const dz = d.z - zone.z;
+          const len = Math.sqrt(dx * dx + dz * dz);
+          if (len > 0.01) {
+            d.x = zone.x + (dx / len) * (zone.r + 0.2);
+            d.z = zone.z + (dz / len) * (zone.r + 0.2);
+            d.vx = -d.vx * 0.3;
+            d.vz = -d.vz * 0.3;
+          }
+        }
+      }
+
+      // 회전 경사에 의해 모서리가 바닥 밑으로 파고들지 않도록 실시간 가변 minY 계산
+      const localR = 0.44 * Math.max(d.scaleX, d.scaleY);
+      const tiltX = Math.abs(d.rotX - Math.PI / 2);
+      const tiltZ = Math.abs(d.rotZ);
+      const maxTilt = Math.max(tiltX, tiltZ);
+      const dMinY = groundY + localR * Math.sin(maxTilt);
+
+      // 바닥 충돌 및 튕김 탄성
+      if (d.y <= dMinY) {
+        d.y = dMinY;
+        d.vy = -d.vy * 0.3; // 튕김 감쇄 탄성율
+        d.vx *= 0.5; // 바닥 마찰
+        d.vz *= 0.5;
+      }
+
+      // 회전 굴림 연출 (이동 속도에 비례)
+      d.rotX += d.vz * dt * 4;
+      d.rotZ -= d.vx * dt * 4;
+
+      // 바닥에 접지한 상태이고(공중 멈춤 절대 차단) 속도가 완전히 0에 도달하면 물리 해제 고정
+      if (d.y <= dMinY + 0.01 && Math.abs(d.vx) < 0.01 && Math.abs(d.vz) < 0.01 && Math.abs(d.vy) < 0.01) {
+        d.isDynamic = false;
+        d.vx = 0;
+        d.vy = 0;
+        d.vz = 0;
+      }
+    }
+
+
+    // 바닥 접점 높이(groundY) 밑으로 5.0m 까지를 터널링 영역으로 넓게 확장 인지
+    if (d.y < groundY && d.y >= groundY - 5.0) {
+      d.y = groundY;
+    }
+    
+    // 최종 Y축 값은 바닥 표면 레이어 밑으로 절대 떨어질 수 없도록 Hard Lock 적용
+    d.y = Math.max(groundY, d.y);
+
+    // Update 3D visual mesh position & rotation
+    if (d.visualMesh) {
+      d.visualMesh.position.x = d.x;
+      d.visualMesh.position.y = d.y;
+      d.visualMesh.position.z = d.z;
+      d.visualMesh.rotation.set(d.rotX, d.rotY, d.rotZ);
+    }
+
+    // Update AABB collider mesh position (원래 스폰 좌표에 고정하여 격리! 카멜레온 딛기 안정성 및 헌터 등반 발판 보존)
+    if (d.colliderMesh) {
+      d.colliderMesh.position.x = d.origX;
+      d.colliderMesh.position.y = d.origY;
+      d.colliderMesh.position.z = d.origZ;
+      d.colliderMesh.updateMatrixWorld(true);
+    }
+  });
+}
+
+function createCoveGradientTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  
+  const grad = ctx.createLinearGradient(0, 256, 0, 0);
+  grad.addColorStop(0.0, 'rgba(255, 170, 68, 0.65)'); // source
+  grad.addColorStop(0.18, 'rgba(255, 170, 68, 0.28)');
+  grad.addColorStop(0.45, 'rgba(255, 170, 68, 0.08)');
+  grad.addColorStop(1.0, 'rgba(255, 170, 68, 0.0)');  // fully transparent
+  
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 1, 256);
+  
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.minFilter = THREE.LinearFilter;
+  return texture;
+}
+
+function createWallLightStrips() {
+  const stripMat = new THREE.MeshStandardMaterial({
+    color: 0xffaa44,
+    emissive: 0xffaa44,
+    emissiveIntensity: 3.5,
+    roughness: 0.2,
+    metalness: 0.1
+  });
+
+  const glowMat = new THREE.MeshBasicMaterial({
+    color: 0xffaa44,
+    transparent: true,
+    opacity: 0.15,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide
+  });
+
+  // Dark grey matte material for the cove / skirting trim structures
+  const trimMat = new THREE.MeshStandardMaterial({
+    color: 0x5e35b1, // Deep Purple Skirting board
+    roughness: 0.7,
+    metalness: 0.2
+  });
+
+  // Create the gradient texture once
+  const gradTex = createCoveGradientTexture();
+
+  // Create standard additive material for gradient planes
+  const gradMat = new THREE.MeshBasicMaterial({
+    map: gradTex,
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide
+  });
+
+  const unitBox = new THREE.BoxGeometry(1, 1, 1);
+
+  function addCoveLighting(x, z, length, dir, offsetSign, wallThickness = 0.4) {
+    const coverOffset = wallThickness / 2 + 0.03; // Trim cover offset
+    const stripOffset = wallThickness / 2 + 0.01; // Hidden strip offset
+    const gradWallOffset = wallThickness / 2 + 0.035; // Wall gradient plane offset (just in front of trim)
+    const gradFloorCeilOffset = wallThickness / 2 + 0.03; // Base offset for floor/ceiling planes
+
+    // 1. Skirting Board (Bottom Cover) & Ceiling Cove (Top Cover)
+    const skirting = new THREE.Mesh(unitBox, trimMat);
+    const ceilingCove = new THREE.Mesh(unitBox, trimMat);
+
+    // 2. Hidden LED Strips (Top & Bottom)
+    const stripBottom = new THREE.Mesh(unitBox, stripMat);
+    const stripTop = new THREE.Mesh(unitBox, stripMat);
+
+    // 3. Additive Glow Halos (Top & Bottom)
+    const glowBottom = new THREE.Mesh(unitBox, glowMat);
+    const glowTop = new THREE.Mesh(unitBox, glowMat);
+
+    // 4. Gradient light projection planes (continuous horizontal lines!)
+    // We project 4 planes:
+    //   - wallGradBottom: rising up from skirting (height = 0.6m, from Y=0.22 to 0.82)
+    //   - wallGradTop: falling down from ceiling cove (height = 0.6m, from Y=7.18 to 7.78)
+    //   - floorGrad: casting out onto floor (width = 0.6m, on Y=0.002)
+    //   - ceilingGrad: casting out onto ceiling (width = 0.6m, on Y=7.998)
+    
+    // We use PlaneGeometry to save vertices and render perfectly flat
+    const wallGeo = new THREE.PlaneGeometry(length, 0.6);
+    const floorCeilGeo = new THREE.PlaneGeometry(length, 0.6);
+
+    const wallGradBottom = new THREE.Mesh(wallGeo, gradMat);
+    const wallGradTop = new THREE.Mesh(wallGeo, gradMat);
+    const floorGrad = new THREE.Mesh(floorCeilGeo, gradMat);
+    const ceilingGrad = new THREE.Mesh(floorCeilGeo, gradMat);
+
+    // Rotate wallGradTop upside down (Z rotation = Math.PI) so its bright source is at the top
+    wallGradTop.rotation.z = Math.PI;
+
+    if (dir === 'x') {
+      // Covers
+      skirting.scale.set(length, 0.22, 0.02);
+      skirting.position.set(x, 0.11, z + offsetSign * coverOffset);
+
+      ceilingCove.scale.set(length, 0.22, 0.02);
+      ceilingCove.position.set(x, 7.89, z + offsetSign * coverOffset);
+
+      // LED Strips
+      stripBottom.scale.set(length, 0.02, 0.01);
+      stripBottom.position.set(x, 0.18, z + offsetSign * stripOffset);
+
+      stripTop.scale.set(length, 0.02, 0.01);
+      stripTop.position.set(x, 7.82, z + offsetSign * stripOffset);
+
+      // Glow Halos
+      glowBottom.scale.set(length, 0.08, 0.03);
+      glowBottom.position.set(x, 0.05, z + offsetSign * coverOffset);
+
+      glowTop.scale.set(length, 0.08, 0.03);
+      glowTop.position.set(x, 7.95, z + offsetSign * coverOffset);
+
+      // Wall Bottom Gradient (rising up: Y center = 0.52)
+      wallGradBottom.position.set(x, 0.52, z + offsetSign * gradWallOffset);
+      if (offsetSign < 0) wallGradBottom.rotation.y = Math.PI; // Face the correct way
+
+      // Wall Top Gradient (falling down: Y center = 7.48)
+      wallGradTop.position.set(x, 7.48, z + offsetSign * gradWallOffset);
+      wallGradTop.rotation.y = offsetSign > 0 ? 0 : Math.PI;
+      wallGradTop.rotation.y += (offsetSign < 0 ? Math.PI : 0);
+
+      // Floor Gradient (horizontal, Y = 0.002, centered at offsetSign * (gradFloorCeilOffset + 0.3))
+      floorGrad.rotation.x = -Math.PI / 2; // Flat on floor facing up
+      floorGrad.rotation.z = offsetSign > 0 ? 0 : Math.PI;
+      floorGrad.position.set(x, 0.002, z + offsetSign * (gradFloorCeilOffset + 0.3));
+
+      // Ceiling Gradient (horizontal, Y = 7.998, facing down)
+      ceilingGrad.rotation.x = Math.PI / 2; // Flat on ceiling facing down
+      ceilingGrad.rotation.z = offsetSign > 0 ? 0 : Math.PI;
+      ceilingGrad.position.set(x, 7.998, z + offsetSign * (gradFloorCeilOffset + 0.3));
+
+    } else {
+      // Covers
+      skirting.scale.set(0.02, 0.22, length);
+      skirting.position.set(x + offsetSign * coverOffset, 0.11, z);
+
+      ceilingCove.scale.set(0.02, 0.22, length);
+      ceilingCove.position.set(x + offsetSign * coverOffset, 7.89, z);
+
+      // LED Strips
+      stripBottom.scale.set(0.01, 0.02, length);
+      stripBottom.position.set(x + offsetSign * stripOffset, 0.18, z);
+
+      stripTop.scale.set(0.01, 0.02, length);
+      stripTop.position.set(x + offsetSign * stripOffset, 7.82, z);
+
+      // Glow Halos
+      glowBottom.scale.set(0.03, 0.08, length);
+      glowBottom.position.set(x + offsetSign * coverOffset, 0.05, z);
+
+      glowTop.scale.set(0.03, 0.08, length);
+      glowTop.position.set(x + offsetSign * coverOffset, 7.95, z);
+
+      // Wall Bottom Gradient
+      wallGradBottom.rotation.y = offsetSign > 0 ? Math.PI / 2 : -Math.PI / 2;
+      wallGradBottom.position.set(x + offsetSign * gradWallOffset, 0.52, z);
+
+      // Wall Top Gradient
+      wallGradTop.rotation.y = offsetSign > 0 ? Math.PI / 2 : -Math.PI / 2;
+      wallGradTop.position.set(x + offsetSign * gradWallOffset, 7.48, z);
+
+      // Floor Gradient
+      floorGrad.rotation.x = -Math.PI / 2;
+      floorGrad.rotation.z = offsetSign > 0 ? -Math.PI / 2 : Math.PI / 2;
+      floorGrad.position.set(x + offsetSign * (gradFloorCeilOffset + 0.3), 0.002, z);
+
+      // Ceiling Gradient
+      ceilingGrad.rotation.x = Math.PI / 2;
+      ceilingGrad.rotation.z = offsetSign > 0 ? Math.PI / 2 : -Math.PI / 2;
+      ceilingGrad.position.set(x + offsetSign * (gradFloorCeilOffset + 0.3), 7.998, z);
+    }
+
+    scene.add(skirting);
+    scene.add(ceilingCove);
+    scene.add(stripBottom);
+    scene.add(stripTop);
+    scene.add(glowBottom);
+    scene.add(glowTop);
+    scene.add(wallGradBottom);
+    scene.add(wallGradTop);
+    scene.add(floorGrad);
+    scene.add(ceilingGrad);
+  }
+
+  // Room Walls (A, B, C) - thickness is 0.4
+  const roomWalls = [
+    // Room A (SW)
+    { x: -MAP_BOUNDS + 3, z: MAP_BOUNDS - 14, len: 6, dir: 'x' },
+    { x: -MAP_BOUNDS + 13, z: MAP_BOUNDS - 14, len: 6, dir: 'x' },
+    { x: -MAP_BOUNDS + 16, z: MAP_BOUNDS - 7, len: 14, dir: 'z' },
+    // Room B (NE)
+    { x: MAP_BOUNDS - 3, z: -MAP_BOUNDS + 14, len: 6, dir: 'x' },
+    { x: MAP_BOUNDS - 13, z: -MAP_BOUNDS + 14, len: 6, dir: 'x' },
+    { x: MAP_BOUNDS - 16, z: -MAP_BOUNDS + 7, len: 14, dir: 'z' },
+    // Room C (SE)
+    { x: MAP_BOUNDS - 13, z: MAP_BOUNDS - 14, len: 6, dir: 'x' },
+    { x: MAP_BOUNDS - 3, z: MAP_BOUNDS - 14, len: 6, dir: 'x' },
+    { x: MAP_BOUNDS - 16, z: MAP_BOUNDS - 7, len: 14, dir: 'z' }
+  ];
+
+  roomWalls.forEach(w => {
+    addCoveLighting(w.x, w.z, w.len, w.dir, 1, 0.4);
+    addCoveLighting(w.x, w.z, w.len, w.dir, -1, 0.4);
+  });
+
+  // Outer Boundary Walls (North, South, East, West) - thickness is 1.0 (we only place strips on the inner side)
+  // North Wall
+  addCoveLighting(-GRID_SIZE * TILE_SIZE / 2 + 7.5, -MAP_BOUNDS - 0.5, 15, 'x', 1, 1.0);
+  addCoveLighting(GRID_SIZE * TILE_SIZE / 2 - 7.5, -MAP_BOUNDS - 0.5, 15, 'x', 1, 1.0);
+  // South Wall
+  addCoveLighting(0, MAP_BOUNDS + 0.5, GRID_SIZE * TILE_SIZE + 1, 'x', -1, 1.0);
+  // East Wall
+  addCoveLighting(MAP_BOUNDS + 0.5, 0, GRID_SIZE * TILE_SIZE + 1, 'z', -1, 1.0);
+  // West Wall
+  addCoveLighting(-MAP_BOUNDS - 0.5, 0, GRID_SIZE * TILE_SIZE + 1, 'z', 1, 1.0);
 }
 
 // Render loop
@@ -3164,6 +5106,14 @@ function animate() {
     }
   });
 
+  // Run fixed update physics loop
+  physicsAccumulator += cappedDt;
+  const fixedTimeStep = 1 / 60;
+  while (physicsAccumulator >= fixedTimeStep) {
+    fixedUpdate(fixedTimeStep);
+    physicsAccumulator -= fixedTimeStep;
+  }
+
   update(cappedDt);
   updateParticles(cappedDt);
 
@@ -3193,14 +5143,49 @@ document.addEventListener('DOMContentLoaded', () => {
     legs: '#ffffff'
   };
 
+  // 메인 위장 팔레트 내부 마우스/터치 이벤트가 뒤쪽 Canvas로 흘러들어가지 않도록 전파 차단
+  const camoPaletteOverlay = document.getElementById('camo-color-palette');
+  if (camoPaletteOverlay) {
+    ['mousedown', 'mouseup', 'click', 'touchstart', 'touchend'].forEach(evt => {
+      camoPaletteOverlay.addEventListener(evt, (e) => {
+        e.stopPropagation();
+      });
+    });
+  }
+
   if (colorInput) {
     colorInput.addEventListener('input', () => {
-      // Direct color picker only loads to the active brush color, does NOT morph star directly
-      console.log("Brush color selected:", colorInput.value);
+      // 실시간으로 색상 및 UI 동기화 (오직 브러쉬 전용 칠하기 색상에만 저장, 캐릭터 전체 베이스 모프 차단)
+      const hex = colorInput.value;
+      
+      const rgb = hexToRgb(hex);
+      if (rSlider) rSlider.value = rgb.r;
+      if (gSlider) gSlider.value = rgb.g;
+      if (bSlider) bSlider.value = rgb.b;
+      if (rVal) rVal.textContent = rgb.r;
+      if (gVal) gVal.textContent = rgb.g;
+      if (bVal) bVal.textContent = rgb.b;
+      if (textDisplay) textDisplay.textContent = `RGB: ${rgb.r}, ${rgb.g}, ${rgb.b}`;
+      console.log("Brush color selected:", hex);
     });
+
     colorInput.addEventListener('change', () => {
-      console.log("Brush color selection completed:", colorInput.value);
-      // Keep palette open on change! (User requested UI to stay open)
+      // 최종 조작이 끝나 마우스를 뗐거나 스포이드 추출이 완료된 순간
+      const hex = colorInput.value;
+      
+      const rgb = hexToRgb(hex);
+      if (rSlider) rSlider.value = rgb.r;
+      if (gSlider) gSlider.value = rgb.g;
+      if (bSlider) bSlider.value = rgb.b;
+      if (rVal) rVal.textContent = rgb.r;
+      if (gVal) gVal.textContent = rgb.g;
+      if (bVal) bVal.textContent = rgb.b;
+      if (textDisplay) textDisplay.textContent = `RGB: ${rgb.r}, ${rgb.g}, ${rgb.b}`;
+      console.log("Brush color selection completed:", hex);
+      
+      // 세부 컬러 피커 팝오버만 감추기 위해 포커스 아웃(blur) 실행. 
+      // 이 시점에 1번째 메인 베이스 창은 그대로 열려 있습니다.
+      colorInput.blur();
     });
   }
 
@@ -3212,6 +5197,31 @@ document.addEventListener('DOMContentLoaded', () => {
       showCamoPalette(false);
     });
   }
+
+  const sizeBtns = {
+    small: document.getElementById('brush-size-small'),
+    medium: document.getElementById('brush-size-medium'),
+    large: document.getElementById('brush-size-large')
+  };
+
+  Object.keys(sizeBtns).forEach(size => {
+    const btn = sizeBtns[size];
+    if (btn) {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        
+        Object.values(sizeBtns).forEach(b => {
+          if (b) b.classList.remove('active');
+        });
+        
+        btn.classList.add('active');
+        activeBrushSize = size;
+        console.log("Brush size selected:", size);
+        updateBrushCircleSize();
+      });
+    }
+  });
 
   const camoTogglePaletteBtn = document.getElementById('camo-toggle-palette-btn');
   if (camoTogglePaletteBtn) {
@@ -3230,7 +5240,7 @@ document.addEventListener('DOMContentLoaded', () => {
       if (isBrushActive) {
         brushBtn.textContent = '🎨 브러쉬 모드 켜짐 (ON)';
         brushBtn.classList.add('active-eyedropper');
-        document.body.style.cursor = 'url("data:image/svg+xml;utf8,<svg xmlns=\'http://www.w3.org/2000/svg\' width=\'32\' height=\'32\' style=\'fill:white\'><text y=\'24\' font-size=\'24\'>🖌️</text></svg>"), auto';
+        document.body.style.cursor = 'url("data:image/svg+xml;utf8,<svg xmlns=\'http://www.w3.org/2000/svg\' width=\'32\' height=\'32\' style=\'fill:white\'><text y=\'24\' font-size=\'24\'>🖌️</text></svg>") 2 22, auto';
       } else {
         brushBtn.textContent = '🎨 브러쉬 모드 켜기';
         brushBtn.classList.remove('active-eyedropper');
@@ -3239,36 +5249,7 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   }
 
-  const camoLieBtn = document.getElementById('camo-lie-btn');
-  if (camoLieBtn) {
-    camoLieBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      e.preventDefault();
-      isLyingDown = !isLyingDown;
-      if (isLyingDown) {
-        camoLieBtn.textContent = '🛏️ 캐릭터 세우기';
-        camoLieBtn.classList.add('active-lie');
-      } else {
-        camoLieBtn.textContent = '🛏️ 캐릭터 눕히기';
-        camoLieBtn.classList.remove('active-lie');
-      }
-      
-      const touchLie = document.getElementById('touch-lie-btn');
-      if (touchLie) {
-        if (isLyingDown) touchLie.classList.add('active-touch-lie');
-        else touchLie.classList.remove('active-touch-lie');
-      }
 
-      socket.emit('move', {
-        x: localPlayer.position.x,
-        y: localPlayer.position.y,
-        z: localPlayer.position.z,
-        rotationY: localPlayer.rotation.y,
-        isCrouched: isCrouched,
-        isLyingDown: isLyingDown
-      });
-    });
-  }
 
   const camoFreeCamBtn = document.getElementById('camo-freecam-btn');
   if (camoFreeCamBtn) {
@@ -3276,13 +5257,22 @@ document.addEventListener('DOMContentLoaded', () => {
       e.stopPropagation();
       e.preventDefault();
       isFreeCam = !isFreeCam;
+      
+      // Flush input buffers and reset velocity on any mode change
+      keysPressed = {};
+      isJoyActive = false;
+      joyMoveVector = { x: 0, y: 0 };
+      velocityY = 0;
+
       if (isFreeCam) {
         camoFreeCamBtn.textContent = '🎥 자유시점 카메라 끄기';
         camoFreeCamBtn.style.background = '#e91e63';
         camoFreeCamBtn.style.borderColor = '#ff6090';
         
-        // Setup initial free cam state: center on pitchObject
+        // Setup initial free cam state: center on pitchObject and clear any stuck rotation bias
         camera.position.set(0, 0, 0);
+        camera.rotation.set(0, 0, 0);
+        pitchObject.rotation.set(0, 0, 0);
         
         // Turn off brush mode automatically
         if (isBrushActive) {
@@ -3305,9 +5295,17 @@ document.addEventListener('DOMContentLoaded', () => {
         
         if (myRole === 'CHAMELEON') {
           camera.position.set(0, 0.4, 3.2); // Restore 3rd person chase
+          camera.rotation.set(-0.15, 0, 0); // Restore 3rd person pitch
         } else {
           camera.position.set(0, 0, 0);
+          camera.rotation.set(0, 0, 0);
         }
+
+        // Lock inputs temporarily for 100ms when returning to player camera
+        isInputLockedByFreeCam = true;
+        setTimeout(() => {
+          isInputLockedByFreeCam = false;
+        }, 100);
       }
     });
   }
@@ -3342,8 +5340,6 @@ document.addEventListener('DOMContentLoaded', () => {
     const hex = rgbToHex(r, g, b);
     colorInput.value = hex;
     textDisplay.textContent = `RGB: ${r}, ${g}, ${b}`;
-    
-    applyColorMorph(hex);
   }
 
 
@@ -3427,6 +5423,7 @@ function replayPaintStrokes(model, paintStrokes) {
       const targetX = stroke.x * 256;
       const targetY = (1 - stroke.y) * 256;
       
+      const rad = stroke.radius || 26;
       if (prev && prev.color === stroke.color) {
         const startX = prev.x * 256;
         const startY = (1 - prev.y) * 256;
@@ -3441,17 +5438,17 @@ function replayPaintStrokes(model, paintStrokes) {
             const px = startX + dx * t;
             const py = startY + dy * t;
             ctx.beginPath();
-            ctx.arc(px, py, 26, 0, Math.PI * 2);
+            ctx.arc(px, py, rad, 0, Math.PI * 2);
             ctx.fill();
           }
         } else {
           ctx.beginPath();
-          ctx.arc(targetX, targetY, 26, 0, Math.PI * 2);
+          ctx.arc(targetX, targetY, rad, 0, Math.PI * 2);
           ctx.fill();
         }
       } else {
         ctx.beginPath();
-        ctx.arc(targetX, targetY, 26, 0, Math.PI * 2);
+        ctx.arc(targetX, targetY, rad, 0, Math.PI * 2);
         ctx.fill();
       }
       prev = stroke;
@@ -3460,35 +5457,35 @@ function replayPaintStrokes(model, paintStrokes) {
   }
 }
 
+function updateBrushCircleSize() {
+  const brushIndicator = document.getElementById('brush-circle');
+  if (brushIndicator) {
+    let sizePx = 44;
+    if (activeBrushSize === 'small') sizePx = 20;
+    else if (activeBrushSize === 'large') sizePx = 88;
+
+    brushIndicator.style.width = `${sizePx}px`;
+    brushIndicator.style.height = `${sizePx}px`;
+  }
+}
+
 function showCamoPalette(show) {
   const camoPaletteOverlay = document.getElementById('camo-color-palette');
   const camoTogglePaletteBtn = document.getElementById('camo-toggle-palette-btn');
-  const camoLieBtn = document.getElementById('camo-lie-btn');
   if (camoPaletteOverlay) {
     if (show) {
       camoPaletteOverlay.classList.remove('hidden');
+      updateBrushCircleSize(); // Set brush preview cursor size on open
       if (camoTogglePaletteBtn) camoTogglePaletteBtn.classList.add('hidden');
-      if (camoLieBtn && (myRole === 'CHAMELEON' || myRole === 'LOBBY')) camoLieBtn.classList.remove('hidden');
     } else {
       camoPaletteOverlay.classList.add('hidden');
       if (camoTogglePaletteBtn) camoTogglePaletteBtn.classList.remove('hidden');
-      if (camoLieBtn) camoLieBtn.classList.add('hidden');
     }
   }
 }
 
-function updatePCCamoPanelVisibility() {
-  const pcPanel = document.getElementById('pc-chameleon-panel');
-  if (pcPanel) {
-    if (myRole === 'CHAMELEON' || myRole === 'LOBBY') {
-      pcPanel.classList.remove('hidden');
-    } else {
-      pcPanel.classList.add('hidden');
-    }
-  }
-}
 
-// 9. Snapping and locking to nearest prop or wall for paint coloring mode
+
 function toggleStickToNearest() {
   if (isDead || !localPlayer || isFreeCam) return; // Sticking disabled in Free Cam
   isLockedInPlace = !isLockedInPlace;
@@ -3499,12 +5496,12 @@ function toggleStickToNearest() {
   if (isLockedInPlace) {
     let nearestObj = null;
     let minDist = 9999;
-    let snapPos = localPlayer.position.clone();
-    const starHalfDepth = isLyingDown ? 0.35 : getMorphSize(myCurrentMorph.type).radius;
+    let snapPos = physicsPos.clone();
+    const starHalfDepth = 0.01; // Reverted to 0.01 for absolute zero visual gap
     
     // Check nearest prop
     clientPropsData.forEach(prop => {
-      const dist = localPlayer.position.distanceTo(new THREE.Vector3(prop.x, localPlayer.position.y, prop.z));
+      const dist = physicsPos.distanceTo(new THREE.Vector3(prop.x, physicsPos.y, prop.z));
       if (dist < minDist) {
         minDist = dist;
         nearestObj = { type: 'prop', data: prop };
@@ -3512,17 +5509,18 @@ function toggleStickToNearest() {
     });
 
     // Check central reactor core (at x: 0, z: 0)
-    const distToReactor = localPlayer.position.distanceTo(new THREE.Vector3(0, localPlayer.position.y, 0));
+    const distToReactor = physicsPos.distanceTo(new THREE.Vector3(0, physicsPos.y, 0));
     if (distToReactor < 3.5 && distToReactor < minDist) {
       minDist = distToReactor;
       nearestObj = { type: 'reactor' };
     }
 
     if (nearestObj && nearestObj.type === 'reactor') {
-      // Snap to reactor core cylinder boundary (radius 1.7 + starHalfDepth for absolute flush zero-gap)
-      const angle = Math.atan2(localPlayer.position.z, localPlayer.position.x);
-      snapPos.x = Math.cos(angle) * (1.6 + starHalfDepth);
-      snapPos.z = Math.sin(angle) * (1.6 + starHalfDepth);
+      // Snap to reactor outer boundary (outer ring radius is 1.9, column is 1.6 + starHalfDepth for absolute flush zero-gap)
+      const angle = Math.atan2(physicsPos.z, physicsPos.x);
+      const currentRadius = physicsPos.y >= 2.0 ? 1.9 : 1.6;
+      snapPos.x = Math.cos(angle) * (currentRadius + starHalfDepth);
+      snapPos.z = Math.sin(angle) * (currentRadius + starHalfDepth);
       
       // Face the reactor center (look from snap point inwards)
       localPlayer.rotation.y = Math.atan2(snapPos.x, snapPos.z);
@@ -3530,11 +5528,11 @@ function toggleStickToNearest() {
       const prop = nearestObj.data;
       const px = prop.x;
       const pz = prop.z;
-      const halfX = ((prop.sx || 0.8) / 2) + starHalfDepth;
-      const halfZ = ((prop.sz || 0.8) / 2) + starHalfDepth;
+      const halfX = (((prop.sx || 0.8) * 1.4) / 2) + starHalfDepth;
+      const halfZ = (((prop.sz || 0.8) * 1.4) / 2) + starHalfDepth;
       
-      const dx = localPlayer.position.x - px;
-      const dz = localPlayer.position.z - pz;
+      const dx = physicsPos.x - px;
+      const dz = physicsPos.z - pz;
       
       if (Math.abs(dx) > Math.abs(dz)) {
         snapPos.x = px + (dx > 0 ? 1 : -1) * halfX;
@@ -3549,16 +5547,16 @@ function toggleStickToNearest() {
     } else {
       // Snap flush to nearest boundary wall (Account for star half-depth for absolute flush zero-gap)
       const snapCoords = [
-        [-MAP_BOUNDS + starHalfDepth, localPlayer.position.z], // West
-        [MAP_BOUNDS - starHalfDepth, localPlayer.position.z],  // East
-        [localPlayer.position.x, -MAP_BOUNDS + starHalfDepth], // North
-        [localPlayer.position.x, MAP_BOUNDS - starHalfDepth]   // South
+        [-MAP_BOUNDS + starHalfDepth, physicsPos.z], // West
+        [MAP_BOUNDS - starHalfDepth, physicsPos.z],  // East
+        [physicsPos.x, -MAP_BOUNDS + starHalfDepth], // North
+        [physicsPos.x, MAP_BOUNDS - starHalfDepth]   // South
       ];
       
       let bestWallIdx = 0;
       let minWallDist = 9999;
       snapCoords.forEach((coord, idx) => {
-        const dist = localPlayer.position.distanceTo(new THREE.Vector3(coord[0], localPlayer.position.y, coord[1]));
+        const dist = physicsPos.distanceTo(new THREE.Vector3(coord[0], physicsPos.y, coord[1]));
         if (dist < minWallDist) {
           minWallDist = dist;
           bestWallIdx = idx;
@@ -3574,7 +5572,12 @@ function toggleStickToNearest() {
       if (bestWallIdx === 3) localPlayer.rotation.y = 0;
     }
     
-    localPlayer.position.copy(snapPos);
+    // Coordinate validity check!
+    if (snapPos && !isNaN(snapPos.x) && !isNaN(snapPos.y) && !isNaN(snapPos.z) && isFinite(snapPos.x) && isFinite(snapPos.y) && isFinite(snapPos.z)) {
+      physicsPos.copy(snapPos);
+      localPlayer.position.copy(snapPos);
+    }
+    
     if (stickBtn) {
       stickBtn.classList.add('active-touch-stick');
       stickBtn.textContent = '고정풀기';
@@ -3600,27 +5603,309 @@ function toggleStickToNearest() {
   }
 }
 
-// 10. PC Chameleon controller panel buttons listeners & visual sync
-document.addEventListener('DOMContentLoaded', () => {
-  const camoLieBtn = document.getElementById('camo-lie-btn');
-  const pcLieBtn = document.getElementById('pc-lie-btn');
-  
-  if (pcLieBtn && camoLieBtn) {
-    pcLieBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      e.preventDefault();
-      camoLieBtn.click();
-      
-      // Sync PC button style state based on isLyingDown
-      setTimeout(() => {
-        if (isLyingDown) {
-          pcLieBtn.classList.add('active-state');
-          pcLieBtn.textContent = '🛏️ 캐릭터 세우기';
-        } else {
-          pcLieBtn.classList.remove('active-state');
-          pcLieBtn.textContent = '🛏️ 캐릭터 눕히기';
-        }
-      }, 50);
-    });
+function updateScoreboardUI(scoreData) {
+  const panel = document.getElementById('scoreboard-panel');
+  const list = document.getElementById('scoreboard-list');
+  if (!panel || !list) return;
+
+  if (gameState === 'PLAYING') {
+    panel.classList.remove('hidden');
+  } else {
+    panel.classList.add('hidden');
+    return;
   }
-});
+
+  // 카멜레온만 필터링
+  const chameleons = scoreData.filter(p => p.role === 'CHAMELEON');
+  
+  // 개수 배칭
+  const countSpan = document.getElementById('scoreboard-count');
+  if (countSpan) countSpan.textContent = chameleons.length;
+
+  // 내림차순 정렬
+  chameleons.sort((a, b) => (b.score || 0) - (a.score || 0));
+
+  list.innerHTML = '';
+  chameleons.forEach((player, idx) => {
+    const rank = idx + 1;
+    const item = document.createElement('div');
+    item.className = 'scoreboard-item';
+    if (player.id === myId) {
+      item.classList.add('is-me');
+    }
+    
+    item.innerHTML = `
+      <span class="scoreboard-item-rank">#${rank}</span>
+      <span class="scoreboard-item-name">${player.nickname}</span>
+      <span class="scoreboard-item-score">${player.score || 0}</span>
+    `;
+    list.appendChild(item);
+  });
+}
+
+function play3DTaunt(playerId, tx, ty, tz) {
+  if (!audioListener) return;
+  
+  const ctx = audioListener.context;
+  if (!ctx) return;
+  
+  const posAudio = new THREE.PositionalAudio(audioListener);
+  posAudio.setRefDistance(5.0);
+  posAudio.setMaxDistance(45.0);
+  posAudio.setRolloffFactor(1.5);
+  
+  const soundSource = new THREE.Object3D();
+  soundSource.position.set(tx, ty, tz);
+  scene.add(soundSource);
+  soundSource.add(posAudio);
+  
+  let hash = 0;
+  for (let i = 0; i < playerId.length; i++) {
+    hash = playerId.charCodeAt(i) + ((hash << 5) - hash);
+  }
+  const soundType = Math.abs(hash) % 3; // 0, 1, 2
+  
+  const duration = 0.8;
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  
+  osc.connect(gain);
+  posAudio.setNodeSource(gain);
+  
+  const now = ctx.currentTime;
+  
+  if (soundType === 0) {
+    // 1. 방귀 소리 (Fart Synth)
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(95, now);
+    osc.frequency.exponentialRampToValueAtTime(45, now + duration);
+    
+    gain.gain.setValueAtTime(0.0, now);
+    gain.gain.linearRampToValueAtTime(0.7, now + 0.05);
+    for (let t = 0.05; t < duration; t += 0.05) {
+      const vol = 0.4 + 0.3 * Math.sin(t * 70);
+      gain.gain.setValueAtTime(vol * (1 - t/duration), now + t);
+    }
+    gain.gain.setValueAtTime(0.0, now + duration);
+  } else if (soundType === 1) {
+    // 2. 삐용 레이저 사운드 (Laser / Boing Sweep)
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(900, now);
+    osc.frequency.exponentialRampToValueAtTime(120, now + duration);
+    
+    gain.gain.setValueAtTime(0.0, now);
+    gain.gain.linearRampToValueAtTime(0.6, now + 0.05);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+  } else {
+    // 3. 띠용-띠용 장난꾸러기 웃음소리 (Laugh Chirp / Pitch Trill)
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(500, now);
+    gain.gain.setValueAtTime(0.0, now);
+    
+    const chirpCount = 3;
+    const step = duration / chirpCount;
+    for (let i = 0; i < chirpCount; i++) {
+      const startT = now + i * step;
+      const endT = startT + step;
+      
+      osc.frequency.setValueAtTime(500 + i * 150, startT);
+      osc.frequency.exponentialRampToValueAtTime(900 + i * 150, startT + step * 0.7);
+      
+      gain.gain.setValueAtTime(0.0, startT);
+      gain.gain.linearRampToValueAtTime(0.5, startT + step * 0.1);
+      gain.gain.exponentialRampToValueAtTime(0.001, endT);
+    }
+  }
+  
+  osc.start(now);
+  osc.stop(now + duration);
+  
+  setTimeout(() => {
+    osc.disconnect();
+    gain.disconnect();
+    scene.remove(soundSource);
+  }, (duration + 0.5) * 1000);
+}
+
+// 명화 액자용 2D Canvas 텍스처 생성기 (유명 화가의 대표 기믹을 Procedural 드로잉)
+function createFamousPaintingTexture(painter) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 384; // 4:3 landscape ratio
+  const ctx = canvas.getContext('2d');
+
+  if (painter === 'gogh') {
+    // 반 고흐 - 별이 빛나는 밤 (The Starry Night)
+    ctx.fillStyle = '#0d47a1'; ctx.fillRect(0, 0, 512, 384);
+    // 소용돌이 구름
+    ctx.strokeStyle = '#1e88e5'; ctx.lineWidth = 14;
+    ctx.beginPath(); ctx.arc(256, 192, 100, 0, Math.PI * 1.6); ctx.stroke();
+    ctx.strokeStyle = '#90caf9'; ctx.lineWidth = 8;
+    ctx.beginPath(); ctx.arc(256, 192, 70, Math.PI * 0.4, Math.PI * 1.9); ctx.stroke();
+    // 달과 별들
+    ctx.fillStyle = '#fdd835';
+    ctx.beginPath(); ctx.arc(400, 100, 30, 0, Math.PI*2); ctx.fill();
+    ctx.fillStyle = '#ffeb3b';
+    ctx.beginPath(); ctx.arc(100, 100, 18, 0, Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.arc(150, 240, 14, 0, Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.arc(320, 280, 22, 0, Math.PI*2); ctx.fill();
+    // 고흐 특유의 짧은 임파스토 터치 연출
+    ctx.strokeStyle = '#ffeb3b'; ctx.lineWidth = 3;
+    for (let i = 0; i < 50; i++) {
+      const rx = Math.random() * 512;
+      const ry = Math.random() * 384;
+      ctx.beginPath(); ctx.moveTo(rx, ry); ctx.lineTo(rx + 15, ry + (Math.random() * 6 - 3)); ctx.stroke();
+    }
+  } else if (painter === 'munch') {
+    // 뭉크 - 절규 (The Scream)
+    const grad = ctx.createLinearGradient(0, 0, 0, 384);
+    grad.addColorStop(0, '#e65100'); grad.addColorStop(0.35, '#f57c00');
+    grad.addColorStop(0.65, '#1a237e'); grad.addColorStop(1.0, '#0d47a1');
+    ctx.fillStyle = grad; ctx.fillRect(0, 0, 512, 384);
+    // 물길 곡선
+    ctx.strokeStyle = '#3e2723'; ctx.lineWidth = 18;
+    ctx.beginPath(); ctx.moveTo(0, 300); ctx.bezierCurveTo(150, 220, 320, 380, 512, 300); ctx.stroke();
+    // 고뇌하는 인간 실루엣
+    ctx.fillStyle = '#efebe9';
+    ctx.beginPath(); ctx.ellipse(256, 230, 25, 40, 0, 0, Math.PI*2); ctx.fill();
+    ctx.strokeStyle = '#efebe9'; ctx.lineWidth = 12; // 두 뺨을 감싸는 팔
+    ctx.beginPath(); ctx.moveTo(220, 290); ctx.lineTo(235, 240); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(292, 290); ctx.lineTo(277, 240); ctx.stroke();
+    // 검은 해골 눈구멍과 입
+    ctx.fillStyle = '#000000';
+    ctx.beginPath(); ctx.arc(245, 220, 6, 0, Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.arc(267, 220, 6, 0, Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(256, 248, 8, 14, 0, 0, Math.PI*2); ctx.fill();
+  } else if (painter === 'mondrian') {
+    // 몬드리안 - 빨강, 파랑, 노랑의 구성 (Composition)
+    ctx.fillStyle = '#f5f5f5'; ctx.fillRect(0, 0, 512, 384);
+    ctx.fillStyle = '#b71c1c'; ctx.fillRect(0, 0, 280, 220); // 대형 레드 사각
+    ctx.fillStyle = '#0d47a1'; ctx.fillRect(320, 260, 192, 124); // 블루 사각
+    ctx.fillStyle = '#ffeb3b'; ctx.fillRect(0, 280, 90, 104); // 옐로우 사각
+    // 몬드리안의 검은 격자 선들
+    ctx.strokeStyle = '#212121'; ctx.lineWidth = 16;
+    ctx.strokeRect(0, 0, 512, 384);
+    ctx.beginPath(); ctx.moveTo(280, 0); ctx.lineTo(280, 384); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(320, 0); ctx.lineTo(320, 384); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, 220); ctx.lineTo(512, 220); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, 260); ctx.lineTo(512, 260); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, 280); ctx.lineTo(512, 280); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(90, 220); ctx.lineTo(90, 384); ctx.stroke();
+  } else if (painter === 'monet') {
+    // 모네 - 수련 (Water Lilies)
+    const grad = ctx.createRadialGradient(256, 192, 10, 256, 192, 280);
+    grad.addColorStop(0, '#4db6ac'); grad.addColorStop(0.5, '#a1887f'); grad.addColorStop(1, '#80deea');
+    ctx.fillStyle = grad; ctx.fillRect(0, 0, 512, 384);
+    // 잎사귀 둥둥
+    ctx.fillStyle = '#33691e';
+    for (let i = 0; i < 20; i++) {
+      const rx = 40 + i * 23;
+      const ry = 60 + (i % 4) * 70;
+      ctx.beginPath(); ctx.ellipse(rx, ry, 28, 10, Math.PI / 12, 0, Math.PI * 2); ctx.fill();
+    }
+    // 화사한 수련 꽃망울
+    ctx.fillStyle = '#f48fb1';
+    for (let i = 0; i < 15; i++) {
+      const rx = 60 + i * 30;
+      const ry = 80 + (i % 3) * 90;
+      ctx.beginPath(); ctx.ellipse(rx, ry, 12, 6, -Math.PI / 6, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#f8bbd0';
+      ctx.beginPath(); ctx.ellipse(rx - 2, ry - 1, 6, 3, -Math.PI / 6, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#f48fb1';
+    }
+  } else if (painter === 'klimt') {
+    // 클림트 - 키스 (The Kiss)
+    ctx.fillStyle = '#ffd54f'; ctx.fillRect(0, 0, 512, 384);
+    ctx.fillStyle = '#ffb300'; ctx.fillRect(80, 60, 352, 264);
+    // 골드 소용돌이 문양 및 장식성 도형들
+    ctx.fillStyle = '#9c27b0';
+    for (let i = 0; i < 30; i++) {
+      const rx = 100 + (i % 8) * 40;
+      const ry = 80 + Math.floor(i / 8) * 60;
+      ctx.fillRect(rx, ry, 18, 18);
+    }
+    ctx.fillStyle = '#00b0ff';
+    for (let i = 0; i < 30; i++) {
+      const rx = 120 + (i % 8) * 40;
+      const ry = 100 + Math.floor(i / 8) * 60;
+      ctx.beginPath(); ctx.arc(rx, ry, 8, 0, Math.PI * 2); ctx.fill();
+    }
+    // 에메랄드 그린 모자이크 테두리
+    ctx.strokeStyle = '#00e676'; ctx.lineWidth = 8;
+    ctx.strokeRect(84, 64, 344, 256);
+  } else {
+    // 레오나르도 다 빈치 - 모나리자 (Mona Lisa)
+    const grad = ctx.createLinearGradient(0, 0, 0, 384);
+    grad.addColorStop(0, '#1b5e20'); grad.addColorStop(0.6, '#3e2723'); grad.addColorStop(1.0, '#111111');
+    ctx.fillStyle = grad; ctx.fillRect(0, 0, 512, 384);
+    // 모나리자의 은은한 피부 톤온톤 셰이프
+    ctx.fillStyle = '#ffe082';
+    ctx.beginPath(); ctx.arc(256, 120, 45, 0, Math.PI*2); ctx.fill();
+    // 이목구비 음영
+    ctx.fillStyle = '#ffb300';
+    ctx.beginPath(); ctx.ellipse(256, 130, 20, 10, 0, 0, Math.PI*2); ctx.fill();
+    // 검은 베일과 의복
+    ctx.fillStyle = '#212121';
+    ctx.beginPath(); ctx.moveTo(180, 384); ctx.lineTo(256, 200); ctx.lineTo(332, 384); ctx.fill();
+    // 은은한 스푸마토 그라데이션 광배 필터
+    const glow = ctx.createRadialGradient(256, 192, 10, 256, 192, 200);
+    glow.addColorStop(0, 'rgba(255, 235, 59, 0.15)');
+    glow.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = glow; ctx.fillRect(0, 0, 512, 384);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.minFilter = THREE.LinearFilter;
+  return tex;
+}
+
+// 휑한 벽을 장식할 대형 유명 명화 액자 6개 스폰 팩토리
+function createFamousPaintings() {
+  const frameGeo = new THREE.BoxGeometry(4.7, 3.7, 0.15);
+  const frameMat = new THREE.MeshStandardMaterial({
+    color: 0x5d4037, // 중후한 다크 브라운 마호가니 원목 프레임
+    roughness: 0.6,
+    metalness: 0.2
+  });
+
+  const canvasGeo = new THREE.PlaneGeometry(4.5, 3.5);
+  
+  const painters = ['gogh', 'munch', 'mondrian', 'monet', 'klimt', 'davinci'];
+  
+  // 6개 액자의 벽면 부착 좌표 구성 (MAP_BOUNDS=30, 높이 y=4.0m)
+  const paintingSpawns = [
+    { x: -14.0, y: 4.0, z: -MAP_BOUNDS + 0.08, rotY: 0, painter: painters[0] }, // 북벽 좌
+    { x: 14.0, y: 4.0, z: -MAP_BOUNDS + 0.08, rotY: 0, painter: painters[1] },  // 북벽 우
+    { x: 0, y: 4.0, z: MAP_BOUNDS - 0.08, rotY: Math.PI, painter: painters[2] },  // 남벽 중앙
+    { x: MAP_BOUNDS - 0.08, y: 4.0, z: -12.0, rotY: -Math.PI / 2, painter: painters[3] }, // 동벽 북부
+    { x: MAP_BOUNDS - 0.08, y: 4.0, z: 12.0, rotY: -Math.PI / 2, painter: painters[4] },  // 동벽 남부
+    { x: -MAP_BOUNDS + 0.08, y: 4.0, z: 0, rotY: Math.PI / 2, painter: painters[5] }    // 서벽 중앙
+  ];
+
+  paintingSpawns.forEach(spawn => {
+    const artGroup = new THREE.Group();
+    
+    // 1. Wood Frame Mesh
+    const frameMesh = new THREE.Mesh(frameGeo, frameMat);
+    artGroup.add(frameMesh);
+    
+    // 2. Painting Canvas Mesh
+    const artTex = createFamousPaintingTexture(spawn.painter);
+    const artMat = new THREE.MeshBasicMaterial({
+      map: artTex,
+      side: THREE.DoubleSide
+    });
+    const canvasMesh = new THREE.Mesh(canvasGeo, artMat);
+    canvasMesh.position.z = 0.08; // frame 겉표면에 딱 오도록
+    artGroup.add(canvasMesh);
+    
+    // Set position and rotation on the wall
+    artGroup.position.set(spawn.x, spawn.y, spawn.z);
+    artGroup.rotation.y = spawn.rotY;
+    
+    scene.add(artGroup);
+  });
+}
+
+
+
