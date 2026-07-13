@@ -64,6 +64,8 @@ let joyMoveVector = { x: 0, y: 0 };
 let isJoyActive = false;
 let lastTouchPos = { x: 0, y: 0 };
 let isTouchDragging = false;
+let joystickTouchId = null;
+let dragTouchId = null;
 
 // Player Keyboard inputs
 let keysPressed = {};
@@ -3179,7 +3181,6 @@ function setupSockets() {
       if (myRoleVal) myRoleVal.style.color = '#ff3131';
       if (crosshair) crosshair.classList.remove('hidden');
       if (hunterHud) hunterHud.classList.remove('hidden');
-      if (camoHud) camoHud.classList.add('hidden');
       if (touchShootBtn) touchShootBtn.classList.remove('hidden');
       if (touchMorphBtn) touchMorphBtn.classList.add('hidden');
       if (touchStickBtn) touchStickBtn.classList.add('hidden');
@@ -3187,7 +3188,12 @@ function setupSockets() {
       if (camoPaletteOverlay) camoPaletteOverlay.classList.add('hidden');
       if (camoTogglePaletteBtn) camoTogglePaletteBtn.classList.add('hidden');
       
-
+      if (!isTouchDevice) {
+        const pcChamGuide = document.getElementById('pc-controls-guide');
+        if (pcChamGuide) pcChamGuide.classList.add('hidden');
+        const pcHuntGuide = document.getElementById('pc-hunter-guide');
+        if (pcHuntGuide) pcHuntGuide.classList.remove('hidden');
+      }
 
       // Request pointer lock for FPS Hunter
       if (!isTouchDevice) {
@@ -3197,11 +3203,19 @@ function setupSockets() {
       if (myRoleVal) myRoleVal.style.color = '#39ff14';
       if (crosshair) crosshair.classList.add('hidden');
       if (hunterHud) hunterHud.classList.add('hidden');
-      if (camoHud) camoHud.classList.remove('hidden');
+      if (camoStealthHud) camoStealthHud.classList.remove('hidden');
       if (touchMorphBtn) touchMorphBtn.classList.add('hidden');
       if (touchStickBtn) touchStickBtn.classList.remove('hidden');
       if (touchLieBtn) touchLieBtn.classList.remove('hidden');
       if (touchShootBtn) touchShootBtn.classList.add('hidden');
+      if (touchScanBtn) touchScanBtn.classList.add('hidden');
+      
+      if (!isTouchDevice) {
+        const pcChamGuide = document.getElementById('pc-controls-guide');
+        if (pcChamGuide) pcChamGuide.classList.remove('hidden');
+        const pcHuntGuide = document.getElementById('pc-hunter-guide');
+        if (pcHuntGuide) pcHuntGuide.classList.add('hidden');
+      }
       
       setTimeout(() => { showCamoPalette(true); }, 50);
       
@@ -4236,8 +4250,10 @@ function morphToTarget() {
 
 function setupTouchControls() {
   joystickBase.addEventListener('touchstart', (e) => {
+    if (joystickTouchId !== null) return;
+    const touch = e.changedTouches[0];
+    joystickTouchId = touch.identifier;
     isJoyActive = true;
-    const touch = e.touches[0];
     const rect = joystickBase.getBoundingClientRect();
     joyStartPos = {
       x: rect.left + rect.width / 2,
@@ -4246,8 +4262,16 @@ function setupTouchControls() {
   }, { passive: true });
 
   joystickBase.addEventListener('touchmove', (e) => {
-    if (!isJoyActive) return;
-    const touch = e.touches[0];
+    if (!isJoyActive || joystickTouchId === null) return;
+    let touch = null;
+    for (let i = 0; i < e.touches.length; i++) {
+      if (e.touches[i].identifier === joystickTouchId) {
+        touch = e.touches[i];
+        break;
+      }
+    }
+    if (!touch) return;
+
     const dx = touch.clientX - joyStartPos.x;
     const dy = touch.clientY - joyStartPos.y;
     const dist = Math.sqrt(dx * dx + dy * dy);
@@ -4265,7 +4289,7 @@ function setupTouchControls() {
     const rawX = moveX / maxRadius;
     const rawY = moveY / maxRadius;
     const joystickDist = Math.sqrt(rawX * rawX + rawY * rawY);
-    const deadzone = 0.1; // ignore inputs below 10% movement to prevent ghosting
+    const deadzone = 0.1;
     if (joystickDist < deadzone) {
       joyMoveVector = { x: 0, y: 0 };
     } else {
@@ -4274,38 +4298,85 @@ function setupTouchControls() {
     }
   }, { passive: true });
 
-  joystickBase.addEventListener('touchend', () => {
-    isJoyActive = false;
-    joystickHandle.style.transform = 'translate(0px, 0px)';
-    joyMoveVector = { x: 0, y: 0 };
-  }, { passive: true });
+  const endJoystickTouch = (e) => {
+    let ended = false;
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      if (e.changedTouches[i].identifier === joystickTouchId) {
+        ended = true;
+        break;
+      }
+    }
+    if (ended) {
+      isJoyActive = false;
+      joystickTouchId = null;
+      joystickHandle.style.transform = 'translate(0px, 0px)';
+      joyMoveVector = { x: 0, y: 0 };
+    }
+  };
+  joystickBase.addEventListener('touchend', endJoystickTouch, { passive: true });
+  joystickBase.addEventListener('touchcancel', endJoystickTouch, { passive: true });
 
   canvasContainer.addEventListener('touchstart', (e) => {
-    const touch = e.touches[0];
-    if (touch.clientX < window.innerWidth * 0.4 && touch.clientY > window.innerHeight * 0.5) return;
-    if (e.target.closest('#mobile-controls') || e.target.closest('#hud') || e.target.closest('#camo-color-palette') || e.target.closest('#pc-controls-guide') || e.target.closest('#camo-toggle-palette-btn')) return;
+    if (dragTouchId !== null) return;
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      const touch = e.changedTouches[i];
+      const inJoystickArea = (touch.clientX < window.innerWidth * 0.4 && touch.clientY > window.innerHeight * 0.5);
+      if (inJoystickArea) continue;
 
-    isTouchDragging = true;
-    lastTouchPos = { x: touch.clientX, y: touch.clientY };
+      if (e.target.closest('#mobile-controls') || e.target.closest('#hud') || e.target.closest('#camo-color-palette') || e.target.closest('#pc-controls-guide') || e.target.closest('#camo-toggle-palette-btn')) {
+        continue;
+      }
+
+      dragTouchId = touch.identifier;
+      isTouchDragging = true;
+      lastTouchPos = { x: touch.clientX, y: touch.clientY };
+      break;
+    }
   }, { passive: true });
 
   canvasContainer.addEventListener('touchmove', (e) => {
-    if (!isTouchDragging || !localPlayer || isDead || isGameFrozen || isBrushActive || isFreeCam) return;
-    const touch = e.touches[0];
+    if (!isTouchDragging || !localPlayer || isDead || isGameFrozen || isBrushActive) return;
+    let touch = null;
+    for (let i = 0; i < e.touches.length; i++) {
+      if (e.touches[i].identifier === dragTouchId) {
+        touch = e.touches[i];
+        break;
+      }
+    }
+    if (!touch) return;
 
     const dx = touch.clientX - lastTouchPos.x;
     const dy = touch.clientY - lastTouchPos.y;
 
-    localPlayer.rotation.y -= dx * 0.004; 
-    pitchObject.rotation.x -= dy * 0.004; 
-    pitchObject.rotation.x = Math.max(-Math.PI / 2.3, Math.min(Math.PI / 2.3, pitchObject.rotation.x));
+    if (isFreeCam) {
+      camera.rotation.order = 'YXZ';
+      camera.rotation.y -= dx * 0.004;
+      camera.rotation.x -= dy * 0.004;
+      camera.rotation.x = Math.max(-Math.PI / 2.3, Math.min(Math.PI / 2.3, camera.rotation.x));
+    } else {
+      localPlayer.rotation.y -= dx * 0.004; 
+      pitchObject.rotation.x -= dy * 0.004; 
+      pitchObject.rotation.x = Math.max(-Math.PI / 2.3, Math.min(Math.PI / 2.3, pitchObject.rotation.x));
+    }
 
     lastTouchPos = { x: touch.clientX, y: touch.clientY };
   }, { passive: true });
 
-  canvasContainer.addEventListener('touchend', () => {
-    isTouchDragging = false;
-  }, { passive: true });
+  const endDragTouch = (e) => {
+    let ended = false;
+    for (let i = 0; i < e.changedTouches.length; i++) {
+      if (e.changedTouches[i].identifier === dragTouchId) {
+        ended = true;
+        break;
+      }
+    }
+    if (ended) {
+      isTouchDragging = false;
+      dragTouchId = null;
+    }
+  };
+  canvasContainer.addEventListener('touchend', endDragTouch, { passive: true });
+  canvasContainer.addEventListener('touchcancel', endDragTouch, { passive: true });
 
   touchShootBtn.addEventListener('touchstart', (e) => {
     e.preventDefault();
@@ -4555,6 +4626,20 @@ function update(dt) {
 function fixedUpdate(fixedDt) {
   if (gameState !== 'PLAYING' || !localPlayer || isDead || isGameFrozen) return;
 
+  // Define movement variables here so they are available early in the function scope
+  let moveX = 0;
+  let moveZ = 0;
+
+  if (keysPressed['KeyW'] || keysPressed['ArrowUp']) moveZ -= 1;
+  if (keysPressed['KeyS'] || keysPressed['ArrowDown']) moveZ += 1;
+  if (keysPressed['KeyA'] || keysPressed['ArrowLeft']) moveX -= 1;
+  if (keysPressed['KeyD'] || keysPressed['ArrowRight']) moveX += 1;
+
+  if (isJoyActive) {
+    moveX = joyMoveVector.x;
+    moveZ = joyMoveVector.y;
+  }
+
   // --- 헌터 하이 점프 패드 물리 처리 (Hunter Bounce Pad Physics) ---
   if (myRole === 'HUNTER' && !isDead) {
     const pads = [
@@ -4589,7 +4674,7 @@ function fixedUpdate(fixedDt) {
     // Mobile/iPad Joystick controls (Request 1!)
     if (isJoyActive && (moveX !== 0 || moveZ !== 0)) {
       camera.translateX(moveX * camSpeed * fixedDt);
-      camera.translateZ(-moveZ * camSpeed * fixedDt);
+      camera.translateZ(moveZ * camSpeed * fixedDt); // Sign correction to move forward/backward properly
     }
 
     // Clamp spec camera inside spaceship outer boundaries
@@ -4611,19 +4696,7 @@ function fixedUpdate(fixedDt) {
 
   const isHunterFrozen = (myRole === 'HUNTER' && hunterHp <= 0);
 
-  // Keyboard Movement Vector
-  let moveX = 0;
-  let moveZ = 0;
-
-  if (keysPressed['KeyW'] || keysPressed['ArrowUp']) moveZ -= 1;
-  if (keysPressed['KeyS'] || keysPressed['ArrowDown']) moveZ += 1;
-  if (keysPressed['KeyA'] || keysPressed['ArrowLeft']) moveX -= 1;
-  if (keysPressed['KeyD'] || keysPressed['ArrowRight']) moveX += 1;
-
-  if (isJoyActive) {
-    moveX = joyMoveVector.x;
-    moveZ = joyMoveVector.y;
-  }
+  // Keyboard Movement Vector was calculated at the top of fixedUpdate
 
   if (isLockedInPlace && !isFreeCam) {
     // Movement disabled when anchored/locked (Only when NOT in Free Cam)
@@ -4934,7 +5007,8 @@ function fixedUpdate(fixedDt) {
 }
 
 function updateDollPhysics(dt) {
-  if (!dollsData || dollsData.length === 0) return;
+  // 인형이 뛰거나 움직이는 물리 엔진 제거 (어수선함 방쇄)
+  return;
 
   // 헌터(방 관리자 또는 원격 플레이어)의 3D 위치 추적
   let hunterPos = null;
@@ -5952,36 +6026,7 @@ function play3DTaunt(playerId, tx, ty, tz) {
   scene.add(soundSource);
   soundSource.add(posAudio);
 
-  // 3D 도발 음파 탐지 링 생성 (Soundwave visual indicator - Request 4!)
-  const waveGeo = new THREE.RingGeometry(0.1, 1.2, 32);
-  const waveMat = new THREE.MeshBasicMaterial({
-    color: 0xff3131,
-    side: THREE.DoubleSide,
-    transparent: true,
-    opacity: 0.8,
-    depthWrite: false
-  });
-  const waveMesh = new THREE.Mesh(waveGeo, waveMat);
-  waveMesh.rotation.x = -Math.PI / 2; // Flat on ground
-  waveMesh.position.set(tx, ty + 0.05, tz); // Slightly above floor level
-  scene.add(waveMesh);
-
-  let waveScale = 1.0;
-  let waveOpacity = 0.8;
-  const waveInterval = setInterval(() => {
-    waveScale += 0.12;
-    waveOpacity -= 0.06;
-    if (waveMesh) {
-      waveMesh.scale.set(waveScale, waveScale, 1);
-      waveMat.opacity = Math.max(0, waveOpacity);
-    }
-    if (waveOpacity <= 0) {
-      clearInterval(waveInterval);
-      scene.remove(waveMesh);
-      waveGeo.dispose();
-      waveMat.dispose();
-    }
-  }, 50);
+  // 3D 도발 링 비활성화됨 (붉은 이펙트 제거)
   
   let hash = 0;
   for (let i = 0; i < playerId.length; i++) {
@@ -6226,10 +6271,11 @@ function createFamousPaintings() {
     // Set position and rotation on the wall
     artGroup.position.set(spawn.x, spawn.y, spawn.z);
     artGroup.rotation.y = spawn.rotY;
-    
     scene.add(artGroup);
   });
 }
+
+
 
 
 
