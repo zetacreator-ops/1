@@ -66,6 +66,8 @@ let lastTouchPos = { x: 0, y: 0 };
 let isTouchDragging = false;
 let joystickTouchId = null;
 let dragTouchId = null;
+let roundStartTime = null;
+let isTeacherPlayer = false;
 
 // Player Keyboard inputs
 let keysPressed = {};
@@ -1019,10 +1021,12 @@ function init() {
 
   setupTouchControls();
 
+  const roleTeacherBtn = document.getElementById('role-teacher-btn');
   roleHiderBtn.addEventListener('click', () => {
     preferredRole = 'CHAMELEON';
     roleHiderBtn.classList.add('active-hider');
     roleHunterBtn.classList.remove('active-hunter');
+    if (roleTeacherBtn) roleTeacherBtn.classList.remove('active-hunter');
     if (socket) {
       socket.emit('select_role', { preferredRole: 'CHAMELEON' });
     }
@@ -1031,10 +1035,22 @@ function init() {
     preferredRole = 'HUNTER';
     roleHunterBtn.classList.add('active-hunter');
     roleHiderBtn.classList.remove('active-hider');
+    if (roleTeacherBtn) roleTeacherBtn.classList.remove('active-hunter');
     if (socket) {
       socket.emit('select_role', { preferredRole: 'HUNTER' });
     }
   });
+  if (roleTeacherBtn) {
+    roleTeacherBtn.addEventListener('click', () => {
+      preferredRole = 'TEACHER';
+      roleTeacherBtn.classList.add('active-hunter');
+      roleHunterBtn.classList.remove('active-hunter');
+      roleHiderBtn.classList.remove('active-hider');
+      if (socket) {
+        socket.emit('select_role', { preferredRole: 'TEACHER' });
+      }
+    });
+  }
 
   if (touchTauntBtn) {
     touchTauntBtn.addEventListener('click', () => {
@@ -3043,7 +3059,9 @@ function setupSockets() {
   socket.on('round_started', (data) => {
     gameState = 'PLAYING';
     isGameFrozen = false; // Freeze 해제
+    roundStartTime = Date.now();
     const myData = data.players[myId];
+    isTeacherPlayer = myData ? (myData.isTeacher || false) : false;
     
     // 실시간 점수표 노출 및 초기화
     const panel = document.getElementById('scoreboard-panel');
@@ -3938,7 +3956,9 @@ function onMouseMoveFPS(event) {
 // Laser fires bound directly to canvas clicks
 
 function triggerShootLaser() {
-  if (gameState !== 'PLAYING' || myRole !== 'HUNTER' || isDead || shootCooldown || isGameFrozen) return;
+  const roundElapsed = roundStartTime ? (Date.now() - roundStartTime) / 1000 : 0;
+  const isHunterBlindfolded = (myRole === 'HUNTER' && !isTeacherPlayer && roundElapsed < 60.0);
+  if (gameState !== 'PLAYING' || myRole !== 'HUNTER' || isDead || shootCooldown || isGameFrozen || isHunterBlindfolded) return;
 
   shootCooldown = true;
   setTimeout(() => { shootCooldown = false; }, 400); 
@@ -4467,6 +4487,58 @@ function setupTouchControls() {
 function update(dt) {
   if (gameState !== 'PLAYING' || !localPlayer || isDead) return;
 
+  // 0. Update Hunter blindfold overlay / Chameleon Lock overlay
+  const roundElapsed = roundStartTime ? (Date.now() - roundStartTime) / 1000 : 0;
+  const isHunterBlindfolded = (myRole === 'HUNTER' && !isTeacherPlayer && roundElapsed < 60.0);
+  const isChameleonLocked = (myRole === 'CHAMELEON' && roundElapsed >= 60.0);
+
+  const blindfoldEl = document.getElementById('hunter-blindfold');
+  if (blindfoldEl) {
+    if (isHunterBlindfolded) {
+      blindfoldEl.classList.remove('hidden');
+      const timerEl = document.getElementById('blindfold-timer');
+      if (timerEl) {
+        timerEl.textContent = Math.ceil(60 - roundElapsed);
+      }
+    } else {
+      blindfoldEl.classList.add('hidden');
+    }
+  }
+
+  // Show freeze warning banner on screen
+  let chamLockBanner = document.getElementById('chameleon-lock-banner');
+  if (isChameleonLocked) {
+    if (!chamLockBanner) {
+      chamLockBanner = document.createElement('div');
+      chamLockBanner.id = 'chameleon-lock-banner';
+      chamLockBanner.style.cssText = `
+        position: fixed;
+        top: 20%;
+        left: 50%;
+        transform: translate(-50%, -50%);
+        background: rgba(255, 49, 49, 0.95);
+        color: #fff;
+        padding: 15px 30px;
+        border-radius: 12px;
+        border: 2px solid #ff3131;
+        font-size: 1.3rem;
+        font-weight: 800;
+        z-index: 9999;
+        text-shadow: 0 0 10px #000;
+        box-shadow: 0 0 25px rgba(255, 49, 49, 0.7);
+        pointer-events: none;
+        letter-spacing: 1px;
+        font-family: 'Outfit', 'Noto Sans KR', sans-serif;
+      `;
+      chamLockBanner.textContent = '⚠️ 움직임이 차단되었습니다! (1분 경과) ⚠️';
+      document.body.appendChild(chamLockBanner);
+    }
+  } else {
+    if (chamLockBanner) {
+      chamLockBanner.remove();
+    }
+  }
+
   // 1. Smoothly interpolate visual player position to calculated physical position
   if (physicsPos && !isNaN(physicsPos.x) && !isNaN(physicsPos.y) && !isNaN(physicsPos.z) && isFinite(physicsPos.x) && isFinite(physicsPos.y) && isFinite(physicsPos.z)) {
     localPlayer.position.lerp(physicsPos, dt * 25);
@@ -4637,6 +4709,18 @@ function fixedUpdate(fixedDt) {
   if (isJoyActive) {
     moveX = joyMoveVector.x;
     moveZ = joyMoveVector.y;
+  }
+
+  const roundElapsed = roundStartTime ? (Date.now() - roundStartTime) / 1000 : 0;
+  const isChameleonLocked = (myRole === 'CHAMELEON' && roundElapsed >= 60.0);
+  const isHunterBlindfolded = (myRole === 'HUNTER' && !isTeacherPlayer && roundElapsed < 60.0);
+
+  if (isChameleonLocked || isHunterBlindfolded) {
+    moveX = 0;
+    moveZ = 0;
+    isJoyActive = false;
+    isClimbing = false;
+    isDescending = false;
   }
 
   // --- 헌터 하이 점프 패드 물리 처리 (Hunter Bounce Pad Physics) ---

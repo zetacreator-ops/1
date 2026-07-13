@@ -1600,4 +1600,45 @@ button, input, select, textarea, .color-dot, .role-btn, .neon-btn, .touch-action
   to { transform: scale(1.0); }
 }
 
+/* Hunter Blindfold Overlay styling */
+.blindfold-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100vw;
+  height: 100vh;
+  background: #000000;
+  z-index: 99999;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  color: #fff;
+  font-family: 'Outfit', 'Noto Sans KR', sans-serif;
+  text-align: center;
+}
+.blindfold-content {
+  background: rgba(17, 22, 27, 0.9);
+  padding: 40px;
+  border-radius: 20px;
+  border: 2px solid #ff3131;
+  box-shadow: 0 0 40px rgba(255, 49, 49, 0.4);
+}
+.blindfold-title {
+  font-size: 2rem;
+  font-weight: 800;
+  color: #ff3131;
+  margin-bottom: 15px;
+}
+.blindfold-desc {
+  font-size: 1.1rem;
+  color: #8e9bb0;
+  margin-bottom: 25px;
+}
+.blindfold-timer {
+  font-size: 4rem;
+  font-weight: 900;
+  color: #ff3131;
+  text-shadow: 0 0 20px rgba(255, 49, 49, 0.6);
+}
+
 

@@ -219,9 +219,10 @@
             <h3 style="margin-top:0;">역할 선택 및 게임 설정</h3>
             <div class="input-group">
               <label>시작 역할 선택</label>
-              <div class="role-selector-btns">
-                <button id="role-hider-btn" class="role-btn active-hider">카멜레온 (Hider)</button>
-                <button id="role-hunter-btn" class="role-btn">술래 (Hunter)</button>
+              <div class="role-selector-btns" style="display: flex; gap: 8px;">
+                <button id="role-hider-btn" class="role-btn active-hider" style="flex: 1;">카멜레온 (Hider)</button>
+                <button id="role-hunter-btn" class="role-btn" style="flex: 1;">일반 술래 (Hunter)</button>
+                <button id="role-teacher-btn" class="role-btn" style="flex: 1; border-color: #ffaa00; color: #ffaa00;">선생님 술래 (Teacher)</button>
               </div>
             </div>
 
@@ -271,6 +272,15 @@
       </div>
       
       <button id="lobby-btn" class="neon-btn">대기실로 돌아가기</button>
+    </div>
+  </div>
+
+  <!-- Hunter Blindfold Overlay -->
+  <div id="hunter-blindfold" class="blindfold-overlay hidden">
+    <div class="blindfold-content">
+      <div class="blindfold-title">⚠️ 술래 대기 시간 (시야 차단) ⚠️</div>
+      <div class="blindfold-desc">카멜레온들이 숨을 수 있도록 1분 동안 시야가 차단됩니다.</div>
+      <div id="blindfold-timer" class="blindfold-timer">60</div>
     </div>
   </div>
 

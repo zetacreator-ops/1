@@ -818,26 +818,32 @@ function startNewRound(roomName, customDuration) {
 
   let hunterIds = [];
   let chameleonIds = [];
+  let teacherIds = [];
 
-  const requestedHunters = activeIds.filter(id => room.players[id].preferredRole === 'HUNTER');
-  const requestedChameleons = activeIds.filter(id => room.players[id].preferredRole === 'CHAMELEON');
-  const requestedNones = activeIds.filter(id => room.players[id].preferredRole === 'NONE' || !room.players[id].preferredRole);
+  // 0. 선생님 술래 분리 배정 (선생님 술래도 헌터 그룹에 합산)
+  const requestedTeachers = activeIds.filter(id => room.players[id].preferredRole === 'TEACHER');
+  teacherIds = [...requestedTeachers];
+  hunterIds = [...requestedTeachers];
 
-  if (activeIds.length === 1) {
-    // 1인 싱글 테스트 모드: 선택한 대로 가기
-    const singleId = activeIds[0];
+  // 나머지 인원들만 일반 배정
+  const remainingIds = activeIds.filter(id => !teacherIds.includes(id));
+
+  const requestedHunters = remainingIds.filter(id => room.players[id].preferredRole === 'HUNTER');
+  const requestedChameleons = remainingIds.filter(id => room.players[id].preferredRole === 'CHAMELEON');
+  const requestedNones = remainingIds.filter(id => room.players[id].preferredRole === 'NONE' || !room.players[id].preferredRole);
+
+  if (remainingIds.length === 1) {
+    const singleId = remainingIds[0];
     if (room.players[singleId].preferredRole === 'HUNTER') {
-      hunterIds = [singleId];
+      hunterIds.push(singleId);
     } else {
       chameleonIds = [singleId];
     }
-  } else {
-    // 2인 이상 멀티플레이어 배정
+  } else if (remainingIds.length > 1) {
     const tempHunters = [...requestedHunters];
     const tempChameleons = [...requestedChameleons];
 
     if (tempHunters.length > 0 && tempChameleons.length === 0) {
-      // 1) 술래 신청자만 존재하고 카멜레온 신청자가 없음: NONE 중 1명을 카멜레온으로 강제 배정
       if (requestedNones.length > 0) {
         const randomChamIdx = Math.floor(Math.random() * requestedNones.length);
         const randomChamId = requestedNones[randomChamIdx];
@@ -852,10 +858,9 @@ function startNewRound(roomName, customDuration) {
         tempChameleons.push(forceChamId);
         tempHunters.splice(forceChamIdx, 1);
       }
-      hunterIds = tempHunters;
+      hunterIds = [...hunterIds, ...tempHunters];
       chameleonIds = tempChameleons;
     } else if (tempChameleons.length > 0 && tempHunters.length === 0) {
-      // 2) 카멜레온 신청자만 존재하고 술래 신청자가 없음: NONE 중 1명을 술래로 강제 배정 (Request 2 해결!)
       if (requestedNones.length > 0) {
         const randomHunterIdx = Math.floor(Math.random() * requestedNones.length);
         const randomHunterId = requestedNones[randomHunterIdx];
@@ -870,30 +875,30 @@ function startNewRound(roomName, customDuration) {
         tempHunters.push(forceHunterId);
         tempChameleons.splice(forceHunterIdx, 1);
       }
-      hunterIds = tempHunters;
+      hunterIds = [...hunterIds, ...tempHunters];
       chameleonIds = tempChameleons;
     } else if (tempHunters.length === 0 && tempChameleons.length === 0) {
-      // 3) 모두가 NONE (미선택) 인 경우: 무작위 1명 헌터, 나머지 카멜레온
-      const forceHunterIdx = Math.floor(Math.random() * activeIds.length);
-      const forceHunterId = activeIds[forceHunterIdx];
+      const forceHunterIdx = Math.floor(Math.random() * remainingIds.length);
+      const forceHunterId = remainingIds[forceHunterIdx];
       tempHunters.push(forceHunterId);
-      activeIds.forEach(id => {
+      remainingIds.forEach(id => {
         if (id !== forceHunterId) tempChameleons.push(id);
       });
-      hunterIds = tempHunters;
+      hunterIds = [...hunterIds, ...tempHunters];
       chameleonIds = tempChameleons;
     } else {
-      // 4) 헌터 신청자도 있고 카멜레온 신청자도 있는 경우: 각자 신청한 역할 100% 매칭 보장하며, NONE 유저들을 밸런스에 맞춰 배정
-      hunterIds = [...tempHunters];
-      chameleonIds = [...tempChameleons];
+      let extraHunters = [...tempHunters];
+      let extraChameleons = [...tempChameleons];
       
       requestedNones.forEach(id => {
-        if (hunterIds.length <= chameleonIds.length) {
-          hunterIds.push(id);
+        if (extraHunters.length <= extraChameleons.length) {
+          extraHunters.push(id);
         } else {
-          chameleonIds.push(id);
+          extraChameleons.push(id);
         }
       });
+      hunterIds = [...hunterIds, ...extraHunters];
+      chameleonIds = extraChameleons;
     }
   }
 
@@ -914,6 +919,7 @@ function startNewRound(roomName, customDuration) {
     room.players[id].paintStrokes = [];
     room.players[id].isReady = false;
     room.players[id].score = 0;
+    room.players[id].isTeacher = teacherIds.includes(id);
 
     if (hunterIds.includes(id)) {
       room.players[id].role = 'HUNTER';
@@ -940,7 +946,9 @@ function startNewRound(roomName, customDuration) {
   const MIN_DISTANCE = 18.0;
   const usedSpawnPoints = [];
 
-  hunterIds.forEach(hId => {
+  const allHunters = [...hunterIds, ...teacherIds];
+
+  allHunters.forEach(hId => {
     if (!room.players[hId]) return;
     
     const hunterCandidates = SPAWN_POINTS.filter(point => {
@@ -996,12 +1004,12 @@ function startNewRound(roomName, customDuration) {
   io.to(roomName).emit('round_started', {
     players: room.players,
     props: room.activeProps,
-    hunterId: hunterIds[0] || null, // 하위 호환성 유지
-    hunterIds: hunterIds,           // 다중 헌터 목록 전송
+    hunterId: allHunters[0] || null, // 하위 호환성 유지
+    hunterIds: allHunters,           // 다중 헌터 목록 전송
     gravityDirection: room.gravityDirection
   });
 
-  const hunterNames = hunterIds.map(id => room.players[id] ? room.players[id].nickname : '').filter(n => n).join(', ');
+  const hunterNames = allHunters.map(id => room.players[id] ? room.players[id].nickname : '').filter(n => n).join(', ');
   io.to(roomName).emit('chat_message', {
     sender: 'SYSTEM',
     text: `🚨 우주선 보안구역 작전 시작! [보안 술래]: ${hunterNames}`,
@@ -1011,7 +1019,7 @@ function startNewRound(roomName, customDuration) {
   if (room.scoreInterval) clearInterval(room.scoreInterval);
   room.scoreInterval = setInterval(() => {
     const activePlayers = Object.values(room.players);
-    const hunters = activePlayers.filter(p => p.role === 'HUNTER' && !p.isDead);
+    const hunters = activePlayers.filter(p => (p.role === 'HUNTER' || p.role === 'TEACHER') && !p.isDead);
     const chameleons = activePlayers.filter(p => p.role === 'CHAMELEON' && !p.isDead);
 
     chameleons.forEach(c => {
