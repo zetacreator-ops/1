@@ -3203,12 +3203,11 @@ function setupSockets() {
       if (myRoleVal) myRoleVal.style.color = '#39ff14';
       if (crosshair) crosshair.classList.add('hidden');
       if (hunterHud) hunterHud.classList.add('hidden');
-      if (camoStealthHud) camoStealthHud.classList.remove('hidden');
+      if (camoHud) camoHud.classList.remove('hidden');
       if (touchMorphBtn) touchMorphBtn.classList.add('hidden');
       if (touchStickBtn) touchStickBtn.classList.remove('hidden');
       if (touchLieBtn) touchLieBtn.classList.remove('hidden');
       if (touchShootBtn) touchShootBtn.classList.add('hidden');
-      if (touchScanBtn) touchScanBtn.classList.add('hidden');
       
       if (!isTouchDevice) {
         const pcChamGuide = document.getElementById('pc-controls-guide');
@@ -5007,8 +5006,7 @@ function fixedUpdate(fixedDt) {
 }
 
 function updateDollPhysics(dt) {
-  // 인형이 뛰거나 움직이는 물리 엔진 제거 (어수선함 방쇄)
-  return;
+  if (!dollsData || dollsData.length === 0) return;
 
   // 헌터(방 관리자 또는 원격 플레이어)의 3D 위치 추적
   let hunterPos = null;
@@ -5077,7 +5075,7 @@ function updateDollPhysics(dt) {
       const dz = d.z - hunterPos.z;
       distToHunter = Math.sqrt(dx * dx + dy * dy + dz * dz);
       
-      // 헌터의 물리 충돌 반경(3.0m) 이내 진입 시 강체 활성화 및 척력 폭발
+      // 헌터의 물리 충돌 반경(3.0m) 이내 진입 시 강체 활성화 및 수평 밀기 적용
       if (distToHunter < 3.0) {
         d.isDynamic = true;
         
@@ -5088,29 +5086,26 @@ function updateDollPhysics(dt) {
         const pushDirX = len > 0.01 ? fDx / len : (Math.random() - 0.5);
         const pushDirZ = len > 0.01 ? fDz / len : (Math.random() - 0.5);
         
-        // 척력 강도 폭발적으로 증폭! (수평 22.0배, 수직 11.0배 - Request 해결!)
-        const forceMagnitude = (3.0 - distToHunter) * 22.0;
+        // 수평 밀림 속도만 누적 가산 (수직 점프 vy는 0으로 고정하여 날아다님 방지)
+        const forceMagnitude = (3.0 - distToHunter) * 26.0; // 시원하게 밀려나도록 밀기 강도 살짝 상향
         d.vx += pushDirX * forceMagnitude;
         d.vz += pushDirZ * forceMagnitude;
-        if (d.canJump && d.y - groundY < 0.2) {
-          d.vy += (3.0 - distToHunter) * 11.0; 
-        }
+        d.vy = 0;
       }
     }
 
     // 3. 동적 물리 연산 (Dynamic Rigidbody 시뮬레이션)
     if (d.isDynamic) {
-      // 3D 중력 가산
-      d.vy -= 9.8 * dt;
+      d.vy = 0; // 수직 속도 항상 0으로 리셋
       
-      // 좌표 갱신
+      // 좌표 갱신 (수평 위치만 부드럽게 미끄러지도록 반영)
       d.x += d.vx * dt;
-      d.y += d.vy * dt;
+      d.y = groundY; // 바닥 밀착 고정
       d.z += d.vz * dt;
       
       // 선형 감속 저항 (마찰력)
-      d.vx *= Math.max(0, 1 - 3.5 * dt);
-      d.vz *= Math.max(0, 1 - 3.5 * dt);
+      d.vx *= Math.max(0, 1 - 3.8 * dt); // 미끄러진 후 단정하게 멈추도록 감속 적용
+      d.vz *= Math.max(0, 1 - 3.8 * dt);
       
       // 맵 외곽 끝 바운더리 체크 (MAP_BOUNDS = 20 이며, 마진 0.5 적용하여 낙사/이탈 방쇄)
       const boundsLimit = 19.5;
@@ -5140,27 +5135,13 @@ function updateDollPhysics(dt) {
         }
       }
 
-      // 회전 경사에 의해 모서리가 바닥 밑으로 파고들지 않도록 실시간 가변 minY 계산
-      const localR = 0.44 * Math.max(d.scaleX, d.scaleY);
-      const tiltX = Math.abs(d.rotX - Math.PI / 2);
-      const tiltZ = Math.abs(d.rotZ);
-      const maxTilt = Math.max(tiltX, tiltZ);
-      const dMinY = groundY + localR * Math.sin(maxTilt);
+      // 인형들이 뒤집히거나 뒹굴지 않고 서서 스케이팅하듯 밀리게 연출
+      d.rotX = THREE.MathUtils.lerp(d.rotX, 0, dt * 8);
+      d.rotZ = THREE.MathUtils.lerp(d.rotZ, 0, dt * 8);
+      d.rotY += (Math.abs(d.vx) + Math.abs(d.vz)) * dt * 1.5; // 미끄러질 때 수평 Y축 회전만 잔잔하게 추가
 
-      // 바닥 충돌 및 튕김 탄성
-      if (d.y <= dMinY) {
-        d.y = dMinY;
-        d.vy = -d.vy * 0.3; // 튕김 감쇄 탄성율
-        d.vx *= 0.5; // 바닥 마찰
-        d.vz *= 0.5;
-      }
-
-      // 회전 굴림 연출 (이동 속도에 비례)
-      d.rotX += d.vz * dt * 4;
-      d.rotZ -= d.vx * dt * 4;
-
-      // 바닥에 접지한 상태이고(공중 멈춤 절대 차단) 속도가 완전히 0에 도달하면 물리 해제 고정
-      if (d.y <= dMinY + 0.01 && Math.abs(d.vx) < 0.01 && Math.abs(d.vz) < 0.01 && Math.abs(d.vy) < 0.01) {
+      // 바닥에 접지한 상태이고 속도가 완전히 0에 도달하면 물리 해제 고정
+      if (Math.abs(d.vx) < 0.01 && Math.abs(d.vz) < 0.01) {
         d.isDynamic = false;
         d.vx = 0;
         d.vy = 0;
