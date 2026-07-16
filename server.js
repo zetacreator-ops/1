@@ -197,6 +197,12 @@ function generateProps() {
     { name: 'multi_tier_platform', x: 12.0, z: 20.0, color: '#00f0ff', rotationY: 0 },
     { name: 'multi_tier_platform', x: -20.0, z: 12.0, color: '#ffea00', rotationY: 0 },
 
+    // Giant Fun Props for Chameleons to stick and blend
+    { name: 'giant_donut', x: -13.0, z: -23.0, color: '#ff4081', rotationY: Math.PI / 4 },
+    { name: 'ice_cream_tower', x: 14.0, z: 10.0, color: '#39ff14', rotationY: 0 },
+    { name: 'giant_duck', x: -25.0, z: 2.0, color: '#ffea00', rotationY: -Math.PI / 6 },
+    { name: 'lego_castle', x: 14.0, z: -8.0, color: '#ff3333', rotationY: 0 },
+
     { name: 'toy_block', x: -7.0, z: -6.0, color: '#ff3333', rotationY: 0 },
     { name: 'toy_block', x: 7.0, z: -8.0, color: '#00f0ff', rotationY: Math.PI / 2 },
     { name: 'toy_block', x: 8.0, z: 6.0, color: '#ffea00', rotationY: 0 },
@@ -259,6 +265,14 @@ function generateProps() {
 
     if (rawType === 'emergency_station') {
       sx = 1.2; sz = 0.7; sy = 2.0;
+    } else if (rawType === 'giant_donut') {
+      sx = 5.0; sz = 5.0; sy = 5.0;
+    } else if (rawType === 'ice_cream_tower') {
+      sx = 4.2; sz = 4.2; sy = 7.8;
+    } else if (rawType === 'giant_duck') {
+      sx = 5.2; sz = 5.2; sy = 5.8;
+    } else if (rawType === 'lego_castle') {
+      sx = 6.8; sz = 6.8; sy = 4.8;
     } else if (rawType === 'ceiling_crane') {
       sx = 3.6; sz = 2.4; sy = 4.8;
     } else if (rawType === 'oxygen_tank') {
@@ -302,40 +316,42 @@ function generateProps() {
 
     let isValid = true;
     
-    // Check safety zones (Door zones)
-    for (const zone of noSpawnZones) {
-      const dx = testProp.x - zone.x;
-      const dz = testProp.z - zone.z;
-      const dist = Math.sqrt(dx * dx + dz * dz);
-      if (dist < zone.r) {
-        isValid = false;
-        break;
-      }
-    }
-
-    // Exclusion Box (육각 패턴 구역 전체 면적 8.8m) 중첩 검증
-    if (isValid && testProp.x >= hexZoneMinX && testProp.x <= hexZoneMaxX &&
-        testProp.z >= hexZoneMinZ && testProp.z <= hexZoneMaxZ) {
-      isValid = false;
-    }
-
-    // Check collision with static colliders (walls, built-in furniture) with a 0.3m margin
-    if (isValid) {
-      for (const collider of staticColliders) {
-        if (intersects(testProp, collider, 1.2)) {
+    if (p.name !== 'giant_donut') {
+      // Check safety zones (Door zones)
+      for (const zone of noSpawnZones) {
+        const dx = testProp.x - zone.x;
+        const dz = testProp.z - zone.z;
+        const dist = Math.sqrt(dx * dx + dz * dz);
+        if (dist < zone.r) {
           isValid = false;
           break;
         }
       }
-    }
 
-    // Check collision with already placed props with a 1.2m margin
-    if (isValid) {
-      for (const placed of placedProps) {
-        const margin = (p.name === 'multi_tier_platform' || placed.name === 'multi_tier_platform') ? 3.2 : 1.2;
-        if (intersects(testProp, placed, margin)) {
-          isValid = false;
-          break;
+      // Exclusion Box (육각 패턴 구역 전체 면적 8.8m) 중첩 검증
+      if (isValid && testProp.x >= hexZoneMinX && testProp.x <= hexZoneMaxX &&
+          testProp.z >= hexZoneMinZ && testProp.z <= hexZoneMaxZ) {
+        isValid = false;
+      }
+
+      // Check collision with static colliders (walls, built-in furniture) with a 0.3m margin
+      if (isValid) {
+        for (const collider of staticColliders) {
+          if (intersects(testProp, collider, 1.2)) {
+            isValid = false;
+            break;
+          }
+        }
+      }
+
+      // Check collision with already placed props with a 1.2m margin
+      if (isValid) {
+        for (const placed of placedProps) {
+          const margin = (p.name === 'multi_tier_platform' || placed.name === 'multi_tier_platform') ? 3.2 : 1.2;
+          if (intersects(testProp, placed, margin)) {
+            isValid = false;
+            break;
+          }
         }
       }
     }
@@ -559,7 +575,7 @@ io.on('connection', (socket) => {
     const room = rooms[roomName];
     if (!room) return;
 
-    if (room.players[socket.id] && !room.players[socket.id].isDead) {
+    if (room.players[socket.id]) {
       room.players[socket.id].x = data.x;
       room.players[socket.id].y = data.y;
       room.players[socket.id].z = data.z;
@@ -576,7 +592,8 @@ io.on('connection', (socket) => {
         rotationY: data.rotationY,
         isCrouched: data.isCrouched || false,
         isLyingDown: data.isLyingDown || false,
-        isMoving: data.isMoving || false
+        isMoving: data.isMoving || false,
+        isDead: room.players[socket.id].isDead || false
       });
     }
   });
@@ -713,11 +730,17 @@ io.on('connection', (socket) => {
 
     const p = room.players[socket.id];
     if (p && p.role === 'CHAMELEON' && !p.isDead) {
-      io.to(roomName).emit('taunt_triggered', {
-        playerId: socket.id,
-        x: data.x,
-        y: data.y,
-        z: data.z
+      // Emit ONLY to Hunter players in the room (prevent sending RPC to Chameleons)
+      Object.keys(room.players).forEach(pId => {
+        const player = room.players[pId];
+        if (player.role === 'HUNTER') {
+          io.to(pId).emit('taunt_triggered', {
+            playerId: socket.id,
+            x: data.x,
+            y: data.y,
+            z: data.z
+          });
+        }
       });
     }
   });
@@ -816,91 +839,52 @@ function startNewRound(roomName, customDuration) {
   room.gravityDirection = 1; // Start normal gravity
   room.activeProps = generateProps(); 
 
+  let teacherIds = [];
   let hunterIds = [];
   let chameleonIds = [];
-  let teacherIds = [];
 
-  // 0. 선생님 술래 분리 배정 (선생님 술래도 헌터 그룹에 합산)
-  const requestedTeachers = activeIds.filter(id => room.players[id].preferredRole === 'TEACHER');
-  teacherIds = [...requestedTeachers];
-  hunterIds = [...requestedTeachers];
-
-  // 나머지 인원들만 일반 배정
-  const remainingIds = activeIds.filter(id => !teacherIds.includes(id));
-
-  const requestedHunters = remainingIds.filter(id => room.players[id].preferredRole === 'HUNTER');
-  const requestedChameleons = remainingIds.filter(id => room.players[id].preferredRole === 'CHAMELEON');
-  const requestedNones = remainingIds.filter(id => room.players[id].preferredRole === 'NONE' || !room.players[id].preferredRole);
-
-  if (remainingIds.length === 1) {
-    const singleId = remainingIds[0];
-    if (room.players[singleId].preferredRole === 'HUNTER') {
-      hunterIds.push(singleId);
+  // Categorize players by preferred roles
+  activeIds.forEach(id => {
+    const pRole = room.players[id].preferredRole || 'NONE';
+    if (pRole === 'TEACHER') {
+      teacherIds.push(id);
+    } else if (pRole === 'HUNTER') {
+      hunterIds.push(id);
+    } else if (pRole === 'CHAMELEON') {
+      chameleonIds.push(id);
     } else {
-      chameleonIds = [singleId];
+      // NONE or undefined: default to Chameleon
+      chameleonIds.push(id);
     }
-  } else if (remainingIds.length > 1) {
-    const tempHunters = [...requestedHunters];
-    const tempChameleons = [...requestedChameleons];
+  });
 
-    if (tempHunters.length > 0 && tempChameleons.length === 0) {
-      if (requestedNones.length > 0) {
-        const randomChamIdx = Math.floor(Math.random() * requestedNones.length);
-        const randomChamId = requestedNones[randomChamIdx];
-        tempChameleons.push(randomChamId);
-        
-        requestedNones.forEach((id, idx) => {
-          if (idx !== randomChamIdx) tempHunters.push(id);
-        });
-      } else {
-        const forceChamIdx = Math.floor(Math.random() * tempHunters.length);
-        const forceChamId = tempHunters[forceChamIdx];
-        tempChameleons.push(forceChamId);
-        tempHunters.splice(forceChamIdx, 1);
-      }
-      hunterIds = [...hunterIds, ...tempHunters];
-      chameleonIds = tempChameleons;
-    } else if (tempChameleons.length > 0 && tempHunters.length === 0) {
-      if (requestedNones.length > 0) {
-        const randomHunterIdx = Math.floor(Math.random() * requestedNones.length);
-        const randomHunterId = requestedNones[randomHunterIdx];
-        tempHunters.push(randomHunterId);
-        
-        requestedNones.forEach((id, idx) => {
-          if (idx !== randomHunterIdx) tempChameleons.push(id);
-        });
-      } else {
-        const forceHunterIdx = Math.floor(Math.random() * tempChameleons.length);
-        const forceHunterId = tempChameleons[forceHunterIdx];
-        tempHunters.push(forceHunterId);
-        tempChameleons.splice(forceHunterIdx, 1);
-      }
-      hunterIds = [...hunterIds, ...tempHunters];
-      chameleonIds = tempChameleons;
-    } else if (tempHunters.length === 0 && tempChameleons.length === 0) {
-      const forceHunterIdx = Math.floor(Math.random() * remainingIds.length);
-      const forceHunterId = remainingIds[forceHunterIdx];
-      tempHunters.push(forceHunterId);
-      remainingIds.forEach(id => {
-        if (id !== forceHunterId) tempChameleons.push(id);
-      });
-      hunterIds = [...hunterIds, ...tempHunters];
-      chameleonIds = tempChameleons;
-    } else {
-      let extraHunters = [...tempHunters];
-      let extraChameleons = [...tempChameleons];
-      
-      requestedNones.forEach(id => {
-        if (extraHunters.length <= extraChameleons.length) {
-          extraHunters.push(id);
-        } else {
-          extraChameleons.push(id);
-        }
-      });
-      hunterIds = [...hunterIds, ...extraHunters];
-      chameleonIds = extraChameleons;
+  // Ensure there is at least one Hunter (or Teacher Hunter) and one Chameleon
+  const totalHuntersCount = hunterIds.length + teacherIds.length;
+  if (totalHuntersCount === 0) {
+    if (chameleonIds.length > 0) {
+      const forceHunterIdx = Math.floor(Math.random() * chameleonIds.length);
+      const forceHunterId = chameleonIds[forceHunterIdx];
+      hunterIds.push(forceHunterId);
+      chameleonIds.splice(forceHunterIdx, 1);
     }
   }
+
+  if (chameleonIds.length === 0) {
+    if (hunterIds.length > 0) {
+      const forceChamIdx = Math.floor(Math.random() * hunterIds.length);
+      const forceChamId = hunterIds[forceChamIdx];
+      chameleonIds.push(forceChamId);
+      hunterIds.splice(forceChamIdx, 1);
+    } else if (teacherIds.length > 0) {
+      const forceChamIdx = Math.floor(Math.random() * teacherIds.length);
+      const forceChamId = teacherIds[forceChamIdx];
+      chameleonIds.push(forceChamId);
+      teacherIds.splice(forceChamIdx, 1);
+    }
+  }
+
+  // Combine Teacher Hunters into the main hunterIds group so they get the HUNTER role
+  hunterIds = [...hunterIds, ...teacherIds];
 
   // 1. 피셔-예이츠 셔플로 스폰 포인트 섞기
   let shuffledPoints = [...SPAWN_POINTS];
@@ -1069,7 +1053,8 @@ function startNewRound(roomName, customDuration) {
       id: id,
       morphType: room.players[id].morphType,
       morphColor: room.players[id].morphColor,
-      paintStrokes: room.players[id].paintStrokes || []
+      paintStrokes: room.players[id].paintStrokes || [],
+      isDead: room.players[id].isDead || false
     }));
     io.to(roomName).emit('sync_players_visual', { players: visualStates });
 

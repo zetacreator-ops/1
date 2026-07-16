@@ -6,6 +6,7 @@
 let socket = null;
 let myId = null;
 let myRole = 'LOBBY'; 
+let gameState = 'LOBBY';
 let isDead = false;
 let myNickname = 'Astronaut';
 let preferredRole = 'CHAMELEON'; 
@@ -38,6 +39,7 @@ let localGun = null;
 let pitchObject = new THREE.Object3D(); 
 pitchObject.rotation.order = 'YXZ'; // Yaw-Pitch rotation order to prevent diagonal rolling
 let isPointerLocked = false;
+let isDragRotating = false; // Drag to rotate screen flag
 let isTouchDevice = false;
 
 // Gravity direction
@@ -52,6 +54,9 @@ let reactorCoreMesh;
 let hologramScreenMesh;
 let saturnPlanet;
 let spaceNebulaMesh;
+let spaceParticles = null;
+let particleCount = 200;
+let velocities = [];
 
 // Stylized textures
 let texFloorColor;
@@ -88,6 +93,66 @@ let lastRemotePaintUV = {}; // Track coordinates for remote player brush interpo
 let isLockedInPlace = false; // Stick/Anchor status
 let isFreeCam = false; // Free spec camera mode state
 let isInputLockedByFreeCam = false; // Temporary input lock when exiting Free Cam
+let baseRadius = 0.47;
+let charHeight = 1.4;
+let lastPointerLockTime = 0; // Guard variable to prevent initial jump after pointer lock
+const PC_MOUSE_SENSITIVITY = 0.0022; // Ultra smooth and responsive PC first person look sensitivity
+const DRAG_LOOK_SENSITIVITY = 0.0035; // Custom third person canvas mouse/touch drag sensitivity
+let accumulatedMouseX = 0; // Accumulated mouse delta-x for frame-synchronized rendering
+let accumulatedMouseY = 0; // Accumulated mouse delta-y for frame-synchronized rendering
+
+// BGM variables for Gourmet Race BGM (Internet Archive stream)
+const BGM_URL = 'https://archive.org/download/kirby-super-star-1996-ost/Kirby%20Super%20Star%20-%2027.%20Gourmet%20Race%20-%20Pumpkin%20Grand%20%28Run%2C%20Kirby%2C%20Run%21%29.mp3';
+let bgmAudio = new Audio(BGM_URL);
+bgmAudio.loop = true;
+bgmAudio.volume = 0.22; // Moderate, enjoyable background level
+let bgmEnabled = false; // Starts disabled/stopped as requested
+let currentRemainingTime = 120; // Timer tracking for low-time tension SFX
+let lastHeartbeatTime = 0; // Timestamp tracking for heartbeat pace acceleration
+
+function startBGM() {
+  if (isTouchDevice) return;
+  if (bgmEnabled && bgmAudio && bgmAudio.paused) {
+    bgmAudio.play().catch(e => console.log("BGM play blocked:", e));
+  }
+}
+
+function toggleBGM() {
+  if (isTouchDevice) return;
+  bgmEnabled = !bgmEnabled;
+  const lobbyBtn = document.getElementById('bgm-toggle-btn');
+  const hudBtn = document.getElementById('hud-bgm-toggle-btn');
+  
+  if (bgmEnabled) {
+    if (bgmAudio) {
+      bgmAudio.play().catch(e => console.log("BGM play failed:", e));
+    }
+    if (lobbyBtn) {
+      lobbyBtn.textContent = '🎵 재생 중';
+      lobbyBtn.style.color = '#00f0ff';
+      lobbyBtn.style.borderColor = '#00f0ff';
+    }
+    if (hudBtn) {
+      hudBtn.textContent = '🎵 BGM ON';
+      hudBtn.style.color = '#00f0ff';
+      hudBtn.style.borderColor = '#00f0ff';
+    }
+  } else {
+    if (bgmAudio) {
+      bgmAudio.pause();
+    }
+    if (lobbyBtn) {
+      lobbyBtn.textContent = '🎵 재생하기';
+      lobbyBtn.style.color = '#8e9bb0';
+      lobbyBtn.style.borderColor = '#8e9bb0';
+    }
+    if (hudBtn) {
+      hudBtn.textContent = '🎵 BGM OFF';
+      hudBtn.style.color = '#8e9bb0';
+      hudBtn.style.borderColor = '#8e9bb0';
+    }
+  }
+}
 let bodyColors = {
   head: '#ffffff',
   torso: '#ffffff',
@@ -681,6 +746,12 @@ function rebuildColliders() {
     collidersList.push({ x: MAP_BOUNDS - 0.4, y: 4.0, z: x, sx: 0.8, sy: 8.0, sz: 0.8, shape: 'box' });
   }
   
+  // Outer Boundary Walls (North, South, West, East) to prevent clipping outside the map
+  collidersList.push({ x: 0, y: 4.0, z: -MAP_BOUNDS - 0.5, sx: MAP_BOUNDS * 2 + 1.0, sy: 12.0, sz: 1.0, shape: 'box' });
+  collidersList.push({ x: 0, y: 4.0, z: MAP_BOUNDS + 0.5, sx: MAP_BOUNDS * 2 + 1.0, sy: 12.0, sz: 1.0, shape: 'box' });
+  collidersList.push({ x: -MAP_BOUNDS - 0.5, y: 4.0, z: 0, sx: 1.0, sy: 12.0, sz: MAP_BOUNDS * 2 + 1.0, shape: 'box' });
+  collidersList.push({ x: MAP_BOUNDS + 0.5, y: 4.0, z: 0, sx: 1.0, sy: 12.0, sz: MAP_BOUNDS * 2 + 1.0, shape: 'box' });
+  
   // Cockpit Console
   collidersList.push({ x: 0, y: 0.69, z: -MAP_BOUNDS + 7.0, sx: 8.4, sy: 1.58, sz: 2.1, shape: 'box' });
   
@@ -729,38 +800,41 @@ function rebuildColliders() {
   clientPropsData.forEach(prop => {
     // 3단 복층 은신 구조물(multi_tier_platform)의 딛기 충돌체 분할 등록 (초기화 누락 방지!)
     if (prop.name === 'multi_tier_platform') {
-      const wsx = prop.sx * 1.4;
-      const wsz = prop.sz * 1.4;
+      const wsx = prop.sx * 1.3;
+      const wsz = prop.sz * 1.3;
       const worldX = prop.x;
       const worldZ = prop.z;
 
       if (typeof collidersList !== 'undefined' && collidersList) {
         collidersList.push({
           x: worldX,
-          y: 0.23,
+          y: 0.23, // 0.2m * 1.15
           z: worldZ,
           sx: wsx,
-          sy: 0.46,
+          sy: 0.46, // 0.4m * 1.15
           sz: wsz,
-          shape: 'box'
+          shape: 'box',
+          isPlatformTier: 1
         });
         collidersList.push({
           x: worldX,
-          y: 0.69,
+          y: 0.69, // 0.6m * 1.15
           z: worldZ,
           sx: wsx * 0.66,
-          sy: 0.46,
+          sy: 0.46, // 0.4m * 1.15
           sz: wsz * 0.66,
-          shape: 'box'
+          shape: 'box',
+          isPlatformTier: 2
         });
         collidersList.push({
           x: worldX,
-          y: 1.15,
+          y: 1.15, // 1.0m * 1.15
           z: worldZ,
           sx: wsx * 0.33,
-          sy: 0.46,
+          sy: 0.46, // 0.4m * 1.15
           sz: wsz * 0.33,
-          shape: 'box'
+          shape: 'box',
+          isPlatformTier: 3
         });
       }
       return;
@@ -772,9 +846,9 @@ function rebuildColliders() {
     }
     // 90도 단위 회전(rotationY)이 들어간 경우 AABB 박스 충돌체의 sx, sz 넓이를 비주얼에 맞추어 스위칭!
     const is90Rotated = (prop.rotationY && (Math.abs(prop.rotationY - Math.PI/2) < 0.1 || Math.abs(prop.rotationY + Math.PI/2) < 0.1));
-    const wsx = (is90Rotated ? prop.sz : prop.sx) * 1.4;
+    const wsx = (is90Rotated ? prop.sz : prop.sx) * 1.1;
     const wsy = prop.sy * 1.15;
-    const wsz = (is90Rotated ? prop.sx : prop.sz) * 1.4;
+    const wsz = (is90Rotated ? prop.sx : prop.sz) * 1.1;
     
     collidersList.push({
       x: prop.x,
@@ -811,19 +885,7 @@ function rebuildColliders() {
     });
   });
   
-  // Add Doll Zone stacked robot doll colliders
-  dollsData.forEach(d => {
-    collidersList.push({
-      x: d.x,
-      y: d.y + d.sy / 2,
-      z: d.z,
-      sx: d.sx,
-      sy: d.sy,
-      sz: d.sz,
-      shape: 'box',
-      dollData: d
-    });
-  });
+
 
   // Recompile collidableObjects using low-poly proxy shapes (AABB Collision)
   collidableObjects = [];
@@ -874,6 +936,18 @@ function rebuildColliders() {
 function init() {
   isTouchDevice = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0);
 
+  // Show BGM panel on PC only (Teacher/Controller)
+  if (!isTouchDevice) {
+    const lobbyBgmContainer = document.getElementById('lobby-bgm-container');
+    if (lobbyBgmContainer) {
+      lobbyBgmContainer.classList.remove('hidden');
+    }
+    const hudBgmBtn = document.getElementById('hud-bgm-toggle-btn');
+    if (hudBgmBtn) {
+      hudBgmBtn.classList.remove('hidden');
+    }
+  }
+
   // Create clean industrial textures
   texFloorColor = createGratingFloorTexture();
   texWallColor = createStylizedPanelTexture('#263238', '#455a64'); 
@@ -892,6 +966,37 @@ function init() {
   audioListener = new THREE.AudioListener();
   camera.add(audioListener);
 
+  // iOS/iPad audio unlock on first click or touch
+  const unlockAudioContext = () => {
+    if (audioListener && audioListener.context) {
+      const ctx = audioListener.context;
+      if (ctx.state === 'suspended') {
+        ctx.resume().then(() => {
+          console.log("AudioContext successfully resumed on user gesture.");
+        }).catch(err => {
+          console.error("Failed to resume AudioContext:", err);
+        });
+      }
+    }
+    // iOS Silent Switch override hack via dummy play
+    try {
+      const dummyAudio = document.createElement('audio');
+      dummyAudio.src = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQQAAAAAAA==';
+      dummyAudio.volume = 0.01;
+      dummyAudio.play().then(() => {
+        console.log("Dummy audio played to unlock iOS silent switch.");
+      }).catch(err => {
+        console.warn("Failed dummy play:", err);
+      });
+    } catch (e) {
+      console.error(e);
+    }
+    window.removeEventListener('click', unlockAudioContext);
+    window.removeEventListener('touchstart', unlockAudioContext);
+  };
+  window.addEventListener('click', unlockAudioContext);
+  window.addEventListener('touchstart', unlockAudioContext);
+
   // 3. Renderer
   renderer = new THREE.WebGLRenderer({ antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -900,7 +1005,7 @@ function init() {
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   canvasContainer.appendChild(renderer.domElement);
 
-  const ambientLight = new THREE.AmbientLight(0xffffff, 1.2); // Raised ambient for cartoon visibility
+  const ambientLight = new THREE.AmbientLight(0xe1bee7, 1.15); // Ambient light with a soft lavender tint matching space nebula
   scene.add(ambientLight);
 
   const dirLight = new THREE.DirectionalLight(0xffffff, 0.3); 
@@ -910,7 +1015,7 @@ function init() {
   dirLight.shadow.mapSize.height = 1024;
   scene.add(dirLight);
 
-  const hemiLight = new THREE.HemisphereLight(0xe3f2fd, 0x11121c, 0.1);
+  const hemiLight = new THREE.HemisphereLight(0xce93d8, 0x1a237e, 0.25); // Hemisphere light reflecting space skybox colors
   hemiLight.position.set(0, 50, 0);
   scene.add(hemiLight);
 
@@ -1014,10 +1119,12 @@ function init() {
     onCanvasMouseUp(syntheticEvent);
   }, { passive: false });
   
-  // Hunter FPS events
-  canvasContainer.addEventListener('click', requestPointerLock);
+  // Hunter FPS events (removed permanent click-lock, now locked via drag on mousedown/mouseup)
   document.addEventListener('pointerlockchange', onPointerLockChange);
   document.addEventListener('mousemove', onMouseMoveFPS);
+  window.addEventListener('focus', () => {
+    lastPointerLockTime = Date.now(); // Reset pointer lock startup filter on window focus gain
+  });
 
   setupTouchControls();
 
@@ -1138,6 +1245,79 @@ function init() {
 }
 
 /// Generate Spaceship Environment (Industrial Design & High-tech Devices)
+function createSpaceTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1024;
+  canvas.height = 1024;
+  const ctx = canvas.getContext('2d');
+
+  // Dark deep space background
+  ctx.fillStyle = '#030108';
+  ctx.fillRect(0, 0, 1024, 1024);
+
+  // Draw nebula clouds (smooth purple/lavender gradients)
+  const drawCloud = (x, y, r, color1, color2) => {
+    const grad = ctx.createRadialGradient(x, y, 0, x, y, r);
+    grad.addColorStop(0, color1);
+    grad.addColorStop(0.3, color2);
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  };
+
+  // Draw several colored nebula regions
+  drawCloud(300, 400, 350, 'rgba(124, 77, 255, 0.25)', 'rgba(69, 39, 160, 0.08)');
+  drawCloud(700, 300, 400, 'rgba(224, 64, 251, 0.2)', 'rgba(136, 14, 79, 0.05)');
+  drawCloud(500, 700, 300, 'rgba(0, 229, 255, 0.15)', 'rgba(0, 96, 100, 0.05)');
+
+  // Draw galaxy stream (milky way diagonal)
+  const gradGal = ctx.createLinearGradient(0, 0, 1024, 1024);
+  gradGal.addColorStop(0, 'rgba(0,0,0,0)');
+  gradGal.addColorStop(0.4, 'rgba(186, 104, 200, 0.1)');
+  gradGal.addColorStop(0.5, 'rgba(225, 190, 231, 0.15)');
+  gradGal.addColorStop(0.6, 'rgba(128, 222, 234, 0.1)');
+  gradGal.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = gradGal;
+  ctx.fillRect(0, 0, 1024, 1024);
+
+  // Draw thousands of tiny stars
+  for (let i = 0; i < 600; i++) {
+    const x = Math.random() * 1024;
+    const y = Math.random() * 1024;
+    const r = Math.random() * 1.5;
+    const alpha = 0.3 + Math.random() * 0.7;
+    ctx.fillStyle = `rgba(255, 255, 255, ${alpha})`;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Draw some larger shining stars with lens flares
+  for (let i = 0; i < 20; i++) {
+    const x = Math.random() * 1024;
+    const y = Math.random() * 1024;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
+    ctx.beginPath();
+    ctx.arc(x, y, 2.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Star cross flares
+    ctx.strokeStyle = 'rgba(225, 190, 231, 0.4)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x - 12, y); ctx.lineTo(x + 12, y);
+    ctx.moveTo(x, y - 12); ctx.lineTo(x, y + 12);
+    ctx.stroke();
+  }
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  return texture;
+}
+
 function createSpaceshipEnvironment() {
   // 3D 공간 노이즈 점 패턴 텍스처 생성기 (Request!)
   function createDottedPatternTexture(baseColorHex, dotColorHex, repeatX, repeatY) {
@@ -1268,7 +1448,7 @@ function createSpaceshipEnvironment() {
   });
   const observationWindow = new THREE.Mesh(windowGeo, windowMat);
   observationWindow.position.set(0, 4, -MAP_BOUNDS - 0.4);
-  // scene.add(observationWindow);
+  scene.add(observationWindow);
 
   // South Wall
   const wallS = new THREE.Mesh(wallGeoN, wallMat);
@@ -1287,13 +1467,18 @@ function createSpaceshipEnvironment() {
   scene.add(wallW);
 
   // 5. Space visuals outside window
-  spaceNebulaMesh = new THREE.Mesh(
-    new THREE.SphereGeometry(100, 32, 32),
-    new THREE.MeshBasicMaterial({ map: texSpace, side: THREE.BackSide, transparent: true, opacity: 0.85 })
-  );
-  spaceNebulaMesh.position.set(0, 0, -MAP_BOUNDS - 40);
-  // scene.add(spaceNebulaMesh);
+  const spaceTex = createSpaceTexture();
+  scene.background = spaceTex;
 
+  // Giant Equirectangular Space Skybox Sphere
+  spaceNebulaMesh = new THREE.Mesh(
+    new THREE.SphereGeometry(140, 32, 32),
+    new THREE.MeshBasicMaterial({ map: spaceTex, side: THREE.BackSide })
+  );
+  spaceNebulaMesh.position.set(0, 0, 0);
+  scene.add(spaceNebulaMesh);
+
+  // Saturn Planet
   saturnPlanet = new THREE.Group();
   const planetBody = new THREE.Mesh(
     new THREE.SphereGeometry(7, 32, 32),
@@ -1309,7 +1494,62 @@ function createSpaceshipEnvironment() {
   saturnPlanet.add(rings);
 
   saturnPlanet.position.set(8, 12, -MAP_BOUNDS - 50); 
-  // scene.add(saturnPlanet);
+  scene.add(saturnPlanet);
+
+  // Space dust particle system behind the window
+  const particleGeo = new THREE.BufferGeometry();
+  const positions = new Float32Array(particleCount * 3);
+  const colors = new Float32Array(particleCount * 3);
+  velocities = [];
+
+  for (let i = 0; i < particleCount; i++) {
+    positions[i * 3] = (Math.random() * 60) - 30; // x: [-30, 30]
+    positions[i * 3 + 1] = (Math.random() * 20) - 2; // y: [-2, 18]
+    positions[i * 3 + 2] = -MAP_BOUNDS - 2 - (Math.random() * 28); // z: [-58, -32]
+
+    const isPurple = Math.random() > 0.5;
+    if (isPurple) {
+      colors[i * 3] = 0.72;     // R
+      colors[i * 3 + 1] = 0.3;  // G
+      colors[i * 3 + 2] = 0.98; // B
+    } else {
+      colors[i * 3] = 0.0;      // R
+      colors[i * 3 + 1] = 0.94; // G
+      colors[i * 3 + 2] = 1.0;  // B
+    }
+
+    velocities.push({
+      x: (Math.random() * 0.1) - 0.05,
+      y: (Math.random() * 0.15) + 0.05,
+      z: (Math.random() * 0.1) - 0.05
+    });
+  }
+
+  particleGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  particleGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+  const pCanvas = document.createElement('canvas');
+  pCanvas.width = 16;
+  pCanvas.height = 16;
+  const particleCtx = pCanvas.getContext('2d');
+  const pGrad = particleCtx.createRadialGradient(8, 8, 0, 8, 8, 8);
+  pGrad.addColorStop(0, 'rgba(255,255,255,1)');
+  pGrad.addColorStop(1, 'rgba(255,255,255,0)');
+  particleCtx.fillStyle = pGrad;
+  particleCtx.fillRect(0, 0, 16, 16);
+  const pTex = new THREE.CanvasTexture(pCanvas);
+
+  const particleMat = new THREE.PointsMaterial({
+    size: 0.4,
+    map: pTex,
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    vertexColors: true
+  });
+
+  spaceParticles = new THREE.Points(particleGeo, particleMat);
+  scene.add(spaceParticles);
 
   // 6. Central Power Generator Reactor (Industrial Reactor Core)
   reactorCoreMesh = new THREE.Group();
@@ -2237,6 +2477,150 @@ function buildProps(propsData) {
       candyGroup.rotation.z = Math.PI / 2; // Lay flat
       propGroup.add(candyGroup);
     }
+    // 18. Giant Melting Donut (초대형 초코-딸기 멜팅 도넛)
+    else if (prop.name === 'giant_donut') {
+      const doughMat = new THREE.MeshStandardMaterial({ color: 0xe5a65d, roughness: 0.8 });
+      const frostingMat = new THREE.MeshStandardMaterial({ color: 0xff4081, roughness: 0.1 }); // Shiny Strawberry Pink
+
+      // Base Dough Torus
+      const donutBase = new THREE.Mesh(new THREE.TorusGeometry(2.6, 1.6, 16, 64), doughMat);
+      donutBase.rotation.x = Math.PI / 2;
+      propGroup.add(donutBase);
+
+      // Strawberry Frosting Top Cover
+      const frosting = new THREE.Mesh(new THREE.TorusGeometry(2.6, 1.62, 16, 64, Math.PI), frostingMat);
+      frosting.rotation.x = Math.PI / 2;
+      frosting.rotation.z = Math.PI; // Cover top half
+      propGroup.add(frosting);
+
+      // Colorful Sprinkles on top
+      const sprinkleColors = [0xffffff, 0xff3333, 0xffea00, 0x39ff14, 0x00f0ff];
+      for (let i = 0; i < 24; i++) {
+        const sprinkle = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.05, 0.05), new THREE.MeshStandardMaterial({ color: sprinkleColors[i % sprinkleColors.length], roughness: 0.2 }));
+        const angle = (i / 24) * Math.PI * 2;
+        const radius = 1.6 + (Math.random() * 0.3 - 0.15);
+        sprinkle.position.set(Math.cos(angle) * radius, 0.58 + Math.random() * 0.05, Math.sin(angle) * radius);
+        sprinkle.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI);
+        propGroup.add(sprinkle);
+      }
+    }
+    // 19. Giant Triple-Scoop Ice Cream (삼색 젤라토 아이스크림 타워)
+    else if (prop.name === 'ice_cream_tower') {
+      // Waffle Cone Base
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(1.4, 3.2, 16), new THREE.MeshStandardMaterial({ color: 0xc59b6d, roughness: 0.8 }));
+      cone.position.y = 1.6;
+      propGroup.add(cone);
+
+      // Scoop 1: Mint Choc (Mint Green with small chocolate chips)
+      const mintColor = new THREE.MeshStandardMaterial({ color: 0x5cd6a8, roughness: 0.3 });
+      const scoop1 = new THREE.Mesh(new THREE.SphereGeometry(1.3, 16, 16), mintColor);
+      scoop1.position.y = 3.3;
+      propGroup.add(scoop1);
+
+      // Choc chips
+      const chipMat = new THREE.MeshStandardMaterial({ color: 0x3d2723, roughness: 0.8 });
+      for (let i = 0; i < 12; i++) {
+        const chip = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.04), chipMat);
+        const theta = Math.random() * Math.PI;
+        const phi = Math.random() * Math.PI * 2;
+        chip.position.set(
+          Math.sin(theta) * Math.cos(phi) * 1.3,
+          Math.sin(theta) * Math.sin(phi) * 1.3,
+          Math.cos(theta) * 1.3
+        ).add(scoop1.position);
+        chip.rotation.set(Math.random(), Math.random(), Math.random());
+        propGroup.add(chip);
+      }
+
+      // Scoop 2: Strawberry (Pink)
+      const scoop2 = new THREE.Mesh(new THREE.SphereGeometry(1.1, 16, 16), new THREE.MeshStandardMaterial({ color: 0xff66cc, roughness: 0.3 }));
+      scoop2.position.y = 4.7;
+      propGroup.add(scoop2);
+
+      // Scoop 3: Vanilla (Custard Yellow)
+      const scoop3 = new THREE.Mesh(new THREE.SphereGeometry(0.9, 16, 16), new THREE.MeshStandardMaterial({ color: 0xfffad2, roughness: 0.3 }));
+      scoop3.position.y = 5.9;
+      propGroup.add(scoop3);
+    }
+    // 20. Giant Rubber Duck (초대형 노란 고무 오리)
+    else if (prop.name === 'giant_duck') {
+      const yellowMat = new THREE.MeshStandardMaterial({ color: 0xffea00, roughness: 0.1 });
+      const orangeMat = new THREE.MeshStandardMaterial({ color: 0xff5500, roughness: 0.3 });
+
+      // Duck Body
+      const body = new THREE.Mesh(new THREE.SphereGeometry(1.6, 24, 24), yellowMat);
+      body.scale.set(1.2, 1.0, 1.0);
+      body.position.y = 1.0;
+      propGroup.add(body);
+
+      // Duck Head
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.9, 16, 16), yellowMat);
+      head.position.set(0.7, 2.2, 0);
+      propGroup.add(head);
+
+      // Duck Beak
+      const beak = new THREE.Mesh(new THREE.ConeGeometry(0.3, 0.6, 8), orangeMat);
+      beak.rotation.z = -Math.PI / 2;
+      beak.position.set(1.5, 2.1, 0);
+      propGroup.add(beak);
+
+      // Duck Eyes
+      const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 8), new THREE.MeshBasicMaterial({ color: 0x000000 }));
+      eyeL.position.set(1.3, 2.6, 0.55);
+      const eyeR = eyeL.clone();
+      eyeR.position.z = -0.55;
+      propGroup.add(eyeL);
+      propGroup.add(eyeR);
+
+      // Duck Wings
+      const wingL = new THREE.Mesh(new THREE.SphereGeometry(0.7, 16, 16), yellowMat);
+      wingL.scale.set(1.1, 0.5, 0.25);
+      wingL.position.set(0, 1.0, 1.1);
+      wingL.rotation.y = Math.PI / 12;
+      const wingR = wingL.clone();
+      wingR.position.z = -1.1;
+      wingR.rotation.y = -Math.PI / 12;
+      propGroup.add(wingL);
+      propGroup.add(wingR);
+    }
+    // 21. Lego Block Castle (알록달록 장난감 블록 성)
+    else if (prop.name === 'lego_castle') {
+      const redMat = new THREE.MeshStandardMaterial({ color: 0xff3333, roughness: 0.3 });
+      const blueMat = new THREE.MeshStandardMaterial({ color: 0x00f0ff, roughness: 0.3 });
+      const yellowMat = new THREE.MeshStandardMaterial({ color: 0xffea00, roughness: 0.3 });
+
+      // Lego Base blocks
+      const base1 = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.0, 1.6), redMat);
+      base1.position.set(-1.4, 0.5, 0);
+      propGroup.add(base1);
+
+      const base2 = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1.0, 1.6), redMat);
+      base2.position.set(1.4, 0.5, 0);
+      propGroup.add(base2);
+
+      // Bridge block
+      const bridge = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.8, 1.6), yellowMat);
+      bridge.position.set(0, 1.4, 0);
+      propGroup.add(bridge);
+
+      // Left and Right towers
+      const towerL = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.7, 2.6, 12), blueMat);
+      towerL.position.set(-2.0, 1.3, 0);
+      propGroup.add(towerL);
+
+      const towerR = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.7, 2.6, 12), blueMat);
+      towerR.position.set(2.0, 1.3, 0);
+      propGroup.add(towerR);
+
+      // Red Conic roofs for towers
+      const roofL = new THREE.Mesh(new THREE.ConeGeometry(0.9, 1.4, 12), redMat);
+      roofL.position.set(-2.0, 3.3, 0);
+      propGroup.add(roofL);
+
+      const roofR = new THREE.Mesh(new THREE.ConeGeometry(0.9, 1.4, 12), redMat);
+      roofR.position.set(2.0, 3.3, 0);
+      propGroup.add(roofR);
+    }
     // 17. Multi-Tier Platforms (복층 은신 발판 구조물)
     else if (prop.name === 'multi_tier_platform') {
       const tierColors = [
@@ -2370,7 +2754,7 @@ function getMorphSize(type) {
   let sx = 0.8, sy = 1.2, sz = 0.8;
   
   if (type === 'default' || !type) {
-    return { sx: 0.8, sy: 1.3, sz: 0.8, radius: 0.45 };
+    return { sx: 0.8, sy: 1.3, sz: 0.8, radius: 0.47 };
   }
   
   if (type === 'emergency_station') {
@@ -2780,7 +3164,9 @@ function setupSockets() {
   });
 
   socket.on('taunt_triggered', (data) => {
-    play3DTaunt(data.playerId, data.x, data.y, data.z);
+    if (myRole === 'HUNTER') {
+      play3DTaunt(data.playerId, data.x, data.y, data.z);
+    }
   });
 
   socket.on('init_data', (data) => {
@@ -2929,6 +3315,18 @@ function setupSockets() {
       remote.userData.isCrouched = data.isCrouched || false;
       remote.userData.isLyingDown = data.isLyingDown || false;
       remote.userData.isMoving = data.isMoving || false;
+
+      // If remote player is dead and not marked as dead locally, convert to ghost model
+      if (data.isDead && !remote.userData.isDead) {
+        remote.userData.isDead = true;
+        const oldModel = remote.getObjectByName('model');
+        if (oldModel) remote.remove(oldModel);
+
+        const ghostModel = buildPlayerModel('default', '#88ccff');
+        ghostModel.name = 'model';
+        applyGhostVisuals(ghostModel);
+        remote.add(ghostModel);
+      }
     }
   });
 
@@ -3023,15 +3421,23 @@ function setupSockets() {
 
       const remote = remotePlayers[p.id];
       if (remote) {
-        // Mismatch check in morphType or morphColor
-        if (remote.userData.morphType !== p.morphType || remote.userData.morphColor !== p.morphColor) {
+        const isGhost = p.isDead || false;
+        // Mismatch check in morphType, morphColor or isDead status
+        if (remote.userData.morphType !== p.morphType || remote.userData.morphColor !== p.morphColor || remote.userData.isDead !== isGhost) {
           remote.userData.morphType = p.morphType;
           remote.userData.morphColor = p.morphColor;
+          remote.userData.isDead = isGhost;
 
           const oldModel = remote.getObjectByName('model');
           if (oldModel) remote.remove(oldModel);
 
-          const newModel = buildPlayerModel(p.morphType, p.morphColor);
+          let newModel;
+          if (isGhost) {
+            newModel = buildPlayerModel('default', '#88ccff');
+            applyGhostVisuals(newModel);
+          } else {
+            newModel = buildPlayerModel(p.morphType, p.morphColor);
+          }
           newModel.name = 'model';
           remote.add(newModel);
 
@@ -3060,6 +3466,9 @@ function setupSockets() {
     gameState = 'PLAYING';
     isGameFrozen = false; // Freeze 해제
     roundStartTime = Date.now();
+    currentRemainingTime = 120;
+    stopWinSiren();
+    if (bgmAudio) bgmAudio.volume = 0.22;
     const myData = data.players[myId];
     isTeacherPlayer = myData ? (myData.isTeacher || false) : false;
     
@@ -3091,6 +3500,9 @@ function setupSockets() {
     updateScoreboardUI(scoreData);
     myRole = myData.role;
     isDead = false;
+    if (camera) {
+      camera.layers.disable(1); // Hide ghosts from living players at round start
+    }
 
     // 도발 버튼 및 PC 단축키 가이드 패널 노출 제어
     if (myRole === 'CHAMELEON') {
@@ -3202,6 +3614,8 @@ function setupSockets() {
       if (touchShootBtn) touchShootBtn.classList.remove('hidden');
       if (touchMorphBtn) touchMorphBtn.classList.add('hidden');
       if (touchStickBtn) touchStickBtn.classList.add('hidden');
+      if (touchClimbBtn) touchClimbBtn.classList.add('hidden');
+      if (touchDescendBtn) touchDescendBtn.classList.add('hidden');
       const camoTogglePaletteBtn = document.getElementById('camo-toggle-palette-btn');
       if (camoPaletteOverlay) camoPaletteOverlay.classList.add('hidden');
       if (camoTogglePaletteBtn) camoTogglePaletteBtn.classList.add('hidden');
@@ -3226,6 +3640,8 @@ function setupSockets() {
       if (touchStickBtn) touchStickBtn.classList.remove('hidden');
       if (touchLieBtn) touchLieBtn.classList.remove('hidden');
       if (touchShootBtn) touchShootBtn.classList.add('hidden');
+      if (touchClimbBtn) touchClimbBtn.classList.remove('hidden');
+      if (touchDescendBtn) touchDescendBtn.classList.remove('hidden');
       
       if (!isTouchDevice) {
         const pcChamGuide = document.getElementById('pc-controls-guide');
@@ -3279,6 +3695,7 @@ function setupSockets() {
   });
 
   socket.on('timer_update', (time) => {
+    currentRemainingTime = time;
     const minutes = Math.floor(time / 60);
     const seconds = time % 60;
     const paddedSeconds = seconds < 10 ? '0' + seconds : seconds;
@@ -3291,11 +3708,15 @@ function setupSockets() {
       new THREE.Vector3(data.direction.x, data.direction.y, data.direction.z),
       data.hunterId
     );
+    if (data.hunterId !== myId) {
+      playPewSound(); // Play laser sound for remote hunters
+    }
   });
 
   socket.on('player_eliminated', (data) => {
     const isMe = data.targetId === myId;
     let pos = new THREE.Vector3();
+    playGhostLaughSound(); // Play cute ghost laugh sound for everyone when a chameleon dies
 
     if (isMe && localPlayer) {
       pos.copy(localPlayer.position);
@@ -3304,30 +3725,20 @@ function setupSockets() {
       const oldModel = localPlayer.getObjectByName('model');
       if (oldModel) localPlayer.remove(oldModel);
 
-      const ghost = new THREE.Mesh(new THREE.SphereGeometry(0.5, 8, 8), ghostMaterial);
-      ghost.name = 'model';
-      localPlayer.add(ghost);
+      // Create ghost model using buildPlayerModel
+      const ghostModel = buildPlayerModel('default', '#88ccff');
+      ghostModel.name = 'model';
+      applyGhostVisuals(ghostModel);
+      localPlayer.add(ghostModel);
       
-      if (!isTouchDevice) {
-        document.exitPointerLock();
+      // Keep chase camera active
+      isFreeCam = false;
+      if (camera) {
+        camera.layers.enable(0);
+        camera.layers.enable(1); // Dead local player can see both living and dead!
       }
 
-      // Auto switch to Free Spectator camera (Request 4!)
-      isFreeCam = true;
-      if (controls) controls.enabled = true;
-      
-      const camoFreeCamBtn = document.getElementById('camo-freecam-btn');
-      if (camoFreeCamBtn) {
-        camoFreeCamBtn.textContent = '🎥 자유시점 카메라 끄기';
-        camoFreeCamBtn.style.background = '#e91e63';
-        camoFreeCamBtn.style.borderColor = '#ff6090';
-      }
-      
-      camera.position.set(0, 0, 0);
-      camera.rotation.set(0, 0, 0);
-      pitchObject.rotation.set(0, 0, 0);
-
-      // Keep joystick panel visible for spec flying but hide action buttons on mobile
+      // Hide mobile action buttons
       if (isTouchDevice) {
         mobileControls.classList.remove('hidden');
         if (touchTauntBtn) touchTauntBtn.classList.add('hidden');
@@ -3338,9 +3749,17 @@ function setupSockets() {
         if (touchDescendBtn) touchDescendBtn.classList.add('hidden');
       }
     } else if (remotePlayers[data.targetId]) {
-      pos.copy(remotePlayers[data.targetId].position);
-      scene.remove(remotePlayers[data.targetId]);
-      delete remotePlayers[data.targetId];
+      const remote = remotePlayers[data.targetId];
+      pos.copy(remote.position);
+      remote.userData.isDead = true;
+
+      const oldModel = remote.getObjectByName('model');
+      if (oldModel) remote.remove(oldModel);
+
+      const ghostModel = buildPlayerModel('default', '#88ccff');
+      ghostModel.name = 'model';
+      applyGhostVisuals(ghostModel);
+      remote.add(ghostModel);
     }
     createExplosion(pos, 0xff3131, 30);
   });
@@ -3352,6 +3771,7 @@ function setupSockets() {
   socket.on('round_ended', (data) => {
     gameState = 'LOBBY';
     isGameFrozen = true; // 컨트롤 프리즈
+    stopWinSiren();
     
     // 도발 버튼 및 PC 단축키 가이드 숨기기
     if (touchTauntBtn) touchTauntBtn.classList.add('hidden');
@@ -3366,12 +3786,12 @@ function setupSockets() {
     // 점수표 숨기기
     const panel = document.getElementById('scoreboard-panel');
     if (panel) panel.classList.add('hidden');
-
+ 
     // hud.classList.add('hidden');
     crosshair.classList.add('hidden');
     mobileControls.classList.add('hidden');
     gameoverScreen.classList.remove('hidden');
-
+ 
     if (isBrushActive) {
       isBrushActive = false;
       if (controls) controls.enabled = true;
@@ -3382,17 +3802,19 @@ function setupSockets() {
       }
       document.body.style.cursor = 'default';
     }
-
+ 
     if (!isTouchDevice) {
       document.exitPointerLock();
     }
-
+ 
     if (data.winner === 'HUNTERS_WIN') {
       gameoverTitle.textContent = 'HUNTERS WIN';
       gameoverTitle.className = 'logo-text text-danger';
+      startWinSiren(); // Police siren for hunters win
     } else {
       gameoverTitle.textContent = 'CHAMELEONS WIN';
       gameoverTitle.className = 'logo-text text-neon-blue';
+      playVuvuzelaSound(); // Vuvuzela for chameleons win
     }
     gameoverReason.textContent = data.reason;
 
@@ -3533,6 +3955,39 @@ function spawnLocalPlayer(data) {
   scene.add(localPlayer);
 }
 
+function applyGhostVisuals(ghostModel) {
+  // Make all meshes semi-transparent and cyan
+  ghostModel.traverse(child => {
+    if (child.isMesh) {
+      child.material = child.material.clone();
+      child.material.transparent = true;
+      child.material.opacity = 0.4;
+      if (child.material.color) {
+        child.material.color.setHex(0x88ccff);
+      }
+    }
+  });
+
+  // Add circular angel ring (TorusGeometry) above the head
+  const ringGeo = new THREE.TorusGeometry(0.18, 0.022, 8, 24);
+  const ringMat = new THREE.MeshStandardMaterial({
+    color: 0xffd700,
+    emissive: 0xffd700,
+    emissiveIntensity: 0.8,
+    roughness: 0.2
+  });
+  const ringMesh = new THREE.Mesh(ringGeo, ringMat);
+  ringMesh.rotation.x = Math.PI / 2;
+  ringMesh.position.y = 1.25; // Floating above the star body head (top is ~1.11m)
+  ringMesh.name = 'angel_ring';
+  ghostModel.add(ringMesh);
+
+  // Set everything inside the model to Layer 1 (Ghost Layer)
+  ghostModel.traverse(child => {
+    child.layers.set(1);
+  });
+}
+
 function spawnRemotePlayer(data) {
   if (remotePlayers[data.id]) scene.remove(remotePlayers[data.id]);
 
@@ -3540,15 +3995,23 @@ function spawnRemotePlayer(data) {
   group.position.set(data.x, data.y, data.z);
   group.rotation.y = data.rotationY;
 
+  const isGhost = data.isDead || false;
   group.userData = {
     role: data.role,
     morphType: data.morphType,
     morphColor: data.morphColor,
     lastPos: group.position.clone(),
-    appliedStrokesCount: data.paintStrokes ? data.paintStrokes.length : 0
+    appliedStrokesCount: data.paintStrokes ? data.paintStrokes.length : 0,
+    isDead: isGhost
   };
 
-  const model = buildPlayerModel(data.morphType, data.morphColor);
+  let model;
+  if (isGhost) {
+    model = buildPlayerModel('default', '#88ccff');
+    applyGhostVisuals(model);
+  } else {
+    model = buildPlayerModel(data.morphType, data.morphColor);
+  }
   model.name = 'model';
   group.add(model);
 
@@ -3629,7 +4092,6 @@ function joinRoom(roomName) {
   });
   
   lobbyStatus.textContent = `'${roomName}' 방에 입장하는 중...`;
-  updatePCCamoPanelVisibility();
 }
 
 // 7. Interactive 3D Canvas Click & Drag Look Around Logic
@@ -3637,7 +4099,7 @@ let startClickPos = { x: 0, y: 0 };
 let hasDragged = false;
 
 function onCanvasMouseDown(e) {
-  if (gameState !== 'PLAYING' || isDead) return;
+  if (gameState !== 'PLAYING') return;
   // UI 영역 클릭 시 뒷배경 3D 조작(이동, 드로우, 시야 회전) 관류 원천 차단
   if (e.target.closest('#camo-color-palette') || e.target.closest('#hud') || e.target.closest('#mobile-controls') || e.target.closest('#pc-controls-guide') || e.target.closest('#camo-toggle-palette-btn')) {
     return;
@@ -3728,7 +4190,8 @@ function onCanvasMouseDown(e) {
 }
 
 function onCanvasMouseMove(e) {
-  if (gameState !== 'PLAYING' || isDead) return;
+  if (gameState !== 'PLAYING') return;
+  if (isPointerLocked) return; // Rotation is handled in onMouseMoveFPS when pointer is locked
 
   // 브러쉬 모드가 활성화되어 있으면 마우스 다운 여부와 상관없이 브러쉬 서클이 마우스를 실시간으로 따라다니게 함
   if (isBrushActive && myRole === 'CHAMELEON') {
@@ -3756,25 +4219,31 @@ function onCanvasMouseMove(e) {
   
   if (Math.abs(e.clientX - startClickPos.x) > 4 || Math.abs(e.clientY - startClickPos.y) > 4) {
     hasDragged = true;
+
+    // Acquire pointer lock for Hunter drag rotation when they actually start dragging
+    if (myRole === 'HUNTER' && !isDragRotating && !isTouchDevice && !isDead && !isGameFrozen) {
+      isDragRotating = true;
+      requestPointerLock();
+    }
   }
   
   if (!isBrushActive) {
     if (isFreeCam) {
       // Standard FPS/Spectator Mouse Look: moving mouse right looks right, moving mouse up looks up
       camera.rotation.order = 'YXZ';
-      camera.rotation.y -= dx * 0.005;
-      camera.rotation.x -= dy * 0.005;
+      camera.rotation.y -= dx * DRAG_LOOK_SENSITIVITY;
+      camera.rotation.x -= dy * DRAG_LOOK_SENSITIVITY;
       camera.rotation.x = Math.max(-Math.PI / 2.3, Math.min(Math.PI / 2.3, camera.rotation.x));
     } else if (isLockedInPlace) {
       // Stuck to wall: Rotate camera yaw/pitch only, keep player's body rotation completely frozen!
-      pitchObject.rotation.y -= dx * 0.005;
-      pitchObject.rotation.x -= dy * 0.005;
+      pitchObject.rotation.y -= dx * DRAG_LOOK_SENSITIVITY;
+      pitchObject.rotation.x -= dy * DRAG_LOOK_SENSITIVITY;
       pitchObject.rotation.x = Math.max(-Math.PI / 2.3, Math.min(Math.PI / 2.3, pitchObject.rotation.x));
     } else {
       // Camera and player yaw are always aligned (stuck or not)
       pitchObject.rotation.y = 0; // force local camera yaw to 0
-      localPlayer.rotation.y -= dx * 0.005;
-      pitchObject.rotation.x -= dy * 0.005; // vertical pitch
+      localPlayer.rotation.y -= dx * DRAG_LOOK_SENSITIVITY;
+      pitchObject.rotation.x -= dy * DRAG_LOOK_SENSITIVITY; // vertical pitch
       pitchObject.rotation.x = Math.max(-Math.PI / 2.3, Math.min(Math.PI / 2.3, pitchObject.rotation.x));
     }
   } else {
@@ -3798,6 +4267,13 @@ function onCanvasMouseUp(e) {
   const brushIndicator = document.getElementById('brush-circle');
   if (brushIndicator) {
     brushIndicator.classList.add('hidden');
+  }
+
+  if (isDragRotating) {
+    isDragRotating = false;
+    if (document.pointerLockElement === canvasContainer) {
+      document.exitPointerLock();
+    }
   }
 
   if (!hasDragged && gameState === 'PLAYING' && !isDead) {
@@ -3926,7 +4402,7 @@ function requestPointerLock() {
     }
     return;
   }
-  if (gameState === 'PLAYING' && !isDead && !isTouchDevice) {
+  if (isDragRotating && gameState === 'PLAYING' && !isDead && !isTouchDevice) {
     canvasContainer.requestPointerLock();
   }
 }
@@ -3934,10 +4410,22 @@ function requestPointerLock() {
 function onPointerLockChange() {
   if (isTouchDevice || myRole !== 'HUNTER') return;
   if (document.pointerLockElement === canvasContainer) {
+    if (!isDragRotating) {
+      // Cancel late pointer lock if user already released mouse button
+      document.exitPointerLock();
+      isPointerLocked = false;
+      return;
+    }
     isPointerLocked = true;
+    lastPointerLockTime = Date.now(); // Track lock timestamp to prevent jumpy frames
+    accumulatedMouseX = 0; // Reset look accumulators on focus
+    accumulatedMouseY = 0;
     aimBlocker.classList.add('hidden');
   } else {
     isPointerLocked = false;
+    isDragRotating = false; // Reset drag rotating state on escape/loss of lock
+    accumulatedMouseX = 0;
+    accumulatedMouseY = 0;
     if (gameState === 'PLAYING' && !isDead) {
       aimBlocker.classList.remove('hidden');
     }
@@ -3945,10 +4433,21 @@ function onPointerLockChange() {
 }
 
 function onMouseMoveFPS(event) {
-  if (!isPointerLocked || !localPlayer || isDead || isTouchDevice || myRole !== 'HUNTER' || isGameFrozen) return;
-  localPlayer.rotation.y -= event.movementX * 0.0022;
-  pitchObject.rotation.x -= event.movementY * 0.0022;
-  pitchObject.rotation.x = Math.max(-Math.PI / 2.3, Math.min(Math.PI / 2.3, pitchObject.rotation.x));
+  if (!isPointerLocked || !isDragRotating || !localPlayer || isDead || isTouchDevice || myRole !== 'HUNTER' || isGameFrozen) return;
+
+  // 1. Skip jumpy mouse movements immediately after locking pointer (within 150ms)
+  if (Date.now() - lastPointerLockTime < 150) {
+    return;
+  }
+
+  // 2. Clamp large movement deltas instead of discarding to allow fast flicks without stutters
+  const maxDelta = 400;
+  const clampedX = Math.max(-maxDelta, Math.min(maxDelta, event.movementX));
+  const clampedY = Math.max(-maxDelta, Math.min(maxDelta, event.movementY));
+
+  // 3. Accumulate movements to be applied smoothly in the render frame loop
+  accumulatedMouseX += clampedX;
+  accumulatedMouseY += clampedY;
 }
 
 // FPS Mouse controls deactivated
@@ -3962,6 +4461,7 @@ function triggerShootLaser() {
 
   shootCooldown = true;
   setTimeout(() => { shootCooldown = false; }, 400); 
+  playPewSound(); // Play pew laser sound locally on fire
 
   const gunTipWorld = new THREE.Vector3();
   if (localGun) {
@@ -3999,6 +4499,7 @@ function triggerShootLaser() {
     const hitTargetId = intersectsPlayers[0].object.userData.targetId;
     if (hitTargetId) {
       socket.emit('player_hit', hitTargetId);
+      playQuackSound(); // Play rubber duck quack feedback "꽥!"
       return;
     }
   }
@@ -4006,6 +4507,9 @@ function triggerShootLaser() {
   const intersectsProps = ray.intersectObjects(propsList);
   if (intersectsProps.length > 0) {
     createExplosion(intersectsProps[0].point, 0x00f0ff, 6);
+    playTingSound(); // Play metallic miss sound "팅!" when hitting props
+  } else {
+    playTingSound(); // Play metallic miss sound "팅!" when hitting walls/floors
   }
 
   hunterHp = Math.max(0, hunterHp - 15);
@@ -4354,7 +4858,7 @@ function setupTouchControls() {
   }, { passive: true });
 
   canvasContainer.addEventListener('touchmove', (e) => {
-    if (!isTouchDragging || !localPlayer || isDead || isGameFrozen || isBrushActive) return;
+    if (!isTouchDragging || !localPlayer || isGameFrozen || isBrushActive) return;
     let touch = null;
     for (let i = 0; i < e.touches.length; i++) {
       if (e.touches[i].identifier === dragTouchId) {
@@ -4369,12 +4873,12 @@ function setupTouchControls() {
 
     if (isFreeCam) {
       camera.rotation.order = 'YXZ';
-      camera.rotation.y -= dx * 0.004;
-      camera.rotation.x -= dy * 0.004;
+      camera.rotation.y -= dx * DRAG_LOOK_SENSITIVITY;
+      camera.rotation.x -= dy * DRAG_LOOK_SENSITIVITY;
       camera.rotation.x = Math.max(-Math.PI / 2.3, Math.min(Math.PI / 2.3, camera.rotation.x));
     } else {
-      localPlayer.rotation.y -= dx * 0.004; 
-      pitchObject.rotation.x -= dy * 0.004; 
+      localPlayer.rotation.y -= dx * DRAG_LOOK_SENSITIVITY; 
+      pitchObject.rotation.x -= dy * DRAG_LOOK_SENSITIVITY; 
       pitchObject.rotation.x = Math.max(-Math.PI / 2.3, Math.min(Math.PI / 2.3, pitchObject.rotation.x));
     }
 
@@ -4453,7 +4957,7 @@ function setupTouchControls() {
   if (touchClimbBtn) {
     touchClimbBtn.addEventListener('touchstart', (e) => {
       e.preventDefault();
-      if (isGameFrozen) return;
+      if (isGameFrozen || myRole !== 'CHAMELEON') return;
       isFlying = true;
       isClimbing = true;
       touchClimbBtn.classList.add('active-touch-climb');
@@ -4470,7 +4974,7 @@ function setupTouchControls() {
   if (touchDescendBtn) {
     touchDescendBtn.addEventListener('touchstart', (e) => {
       e.preventDefault();
-      if (isGameFrozen) return;
+      if (isGameFrozen || myRole !== 'CHAMELEON') return;
       isDescending = true;
       touchDescendBtn.classList.add('active-touch-climb');
     });
@@ -4485,7 +4989,16 @@ function setupTouchControls() {
 
 // Visual Frame Update
 function update(dt) {
-  if (gameState !== 'PLAYING' || !localPlayer || isDead) return;
+  if (gameState !== 'PLAYING' || !localPlayer) return;
+
+  // Apply accumulated mouse movement for Hunter PC controls in render thread for absolute buttery smoothness
+  if (myRole === 'HUNTER' && isPointerLocked && !isDead && !isTouchDevice && localPlayer && pitchObject) {
+    localPlayer.rotation.y -= accumulatedMouseX * PC_MOUSE_SENSITIVITY;
+    pitchObject.rotation.x -= accumulatedMouseY * PC_MOUSE_SENSITIVITY;
+    pitchObject.rotation.x = Math.max(-Math.PI / 2.3, Math.min(Math.PI / 2.3, pitchObject.rotation.x));
+  }
+  accumulatedMouseX = 0;
+  accumulatedMouseY = 0;
 
   // 0. Update Hunter blindfold overlay / Chameleon Lock overlay
   const roundElapsed = roundStartTime ? (Date.now() - roundStartTime) / 1000 : 0;
@@ -4541,7 +5054,31 @@ function update(dt) {
 
   // 1. Smoothly interpolate visual player position to calculated physical position
   if (physicsPos && !isNaN(physicsPos.x) && !isNaN(physicsPos.y) && !isNaN(physicsPos.z) && isFinite(physicsPos.x) && isFinite(physicsPos.y) && isFinite(physicsPos.z)) {
-    localPlayer.position.lerp(physicsPos, dt * 25);
+    if (myRole === 'HUNTER') {
+      localPlayer.position.copy(physicsPos); // Instant copy for Hunter to prevent first-person camera lag/jitter
+    } else {
+      localPlayer.position.lerp(physicsPos, dt * 25); // Smooth lerp for Chameleon 3rd person
+    }
+  }
+
+  // Smoothly lerp BGM volume based on game state & remaining time
+  if (bgmAudio && bgmEnabled && !bgmAudio.paused) {
+    if (currentRemainingTime <= 30 && currentRemainingTime > 0) {
+      bgmAudio.volume = THREE.MathUtils.lerp(bgmAudio.volume, 0.08, dt * 2); // Dim music during countdown
+    } else {
+      bgmAudio.volume = THREE.MathUtils.lerp(bgmAudio.volume, 0.22, dt * 2); // Restore music volume
+    }
+  }
+
+  // Play low dramatic heartbeat under 30s
+  if (gameState === 'PLAYING' && currentRemainingTime <= 30 && currentRemainingTime > 0 && !isDead) {
+    const now = Date.now();
+    const t = Math.max(0, Math.min(30, currentRemainingTime));
+    const intervalMs = (0.4 + (t / 30) * 0.8) * 1000; // Heartbeat speeds up from 1.2s to 0.4s
+    if (now - lastHeartbeatTime >= intervalMs) {
+      playHeartbeatSound();
+      lastHeartbeatTime = now;
+    }
   }
 
   // 2. Slide SW, NE, and SE Room Doors automatically based on player proximity
@@ -4586,12 +5123,100 @@ function update(dt) {
 
   pitchObject.position.y = THREE.MathUtils.lerp(pitchObject.position.y, targetEyeHeight, dt * 10);
 
+  // 3인칭 카메라 충돌 및 장애물 차단 시스템 (Chameleon Camera Occlusion/Collision)
+  if (myRole === 'CHAMELEON' && pitchObject && camera && !isFreeCam) {
+    // 1. 카메라의 기본 지향 로컬 좌표 정의 (chase camera offset)
+    const localTarget = new THREE.Vector3(0, 0.4, 3.2);
+    
+    // 2. 플레이어의 눈높이(focus point) 월드 좌표 계산
+    const focusWorld = new THREE.Vector3(0, 0, 0).applyMatrix4(pitchObject.matrixWorld);
+    
+    // 3. 카메라의 지향 월드 좌표 계산
+    const desiredCamWorld = localTarget.clone().applyMatrix4(pitchObject.matrixWorld);
+    
+    const rayDir = new THREE.Vector3().subVectors(desiredCamWorld, focusWorld);
+    const maxDist = rayDir.length();
+    rayDir.normalize();
+    
+    // 4. 장애물 레이캐스트 검사 (interior props, walls, pillars)
+    const camRay = new THREE.Raycaster();
+    camRay.set(focusWorld, rayDir);
+    camRay.near = 0.05;
+    camRay.far = maxDist;
+    
+    const intersects = camRay.intersectObjects(collidableObjects, true);
+    let hitDist = maxDist;
+    if (intersects.length > 0) {
+      // 0.15m 안전 마진을 주어 카메라가 장애물 면에 파묻히지 않게 조율
+      hitDist = Math.max(0.1, intersects[0].distance - 0.15);
+    }
+    
+    // 5. 천장 충돌 수학적 체크 (Ceiling Y = 8.0, 7.9 안전 가드선 기준)
+    const ceilingLimitY = 7.9;
+    if (desiredCamWorld.y > ceilingLimitY) {
+      const dy = desiredCamWorld.y - focusWorld.y;
+      if (dy > 0.001) {
+        const t = (ceilingLimitY - focusWorld.y) / dy;
+        if (t >= 0 && t <= 1) {
+          const ceilingDist = t * maxDist - 0.05;
+          hitDist = Math.min(hitDist, Math.max(0.1, ceilingDist));
+        }
+      }
+    }
+    
+    // 6. 바닥 충돌 수학적 체크 (Floor Y = 0.0, 0.15 안전 가드선 기준)
+    const floorLimitY = 0.15;
+    if (desiredCamWorld.y < floorLimitY) {
+      const dy = focusWorld.y - desiredCamWorld.y;
+      if (dy > 0.001) {
+        const t = (focusWorld.y - floorLimitY) / dy;
+        if (t >= 0 && t <= 1) {
+          const floorDist = t * maxDist - 0.05;
+          hitDist = Math.min(hitDist, Math.max(0.1, floorDist));
+        }
+      }
+    }
+    
+    // 7. 네 방향 외곽 벽 충돌 수학적 체크 (x/z = +-MAP_BOUNDS)
+    const wallMarginForCam = 0.2;
+    const checkWallPlane = (planeVal, isX) => {
+      const focusCoord = isX ? focusWorld.x : focusWorld.z;
+      const desiredCoord = isX ? desiredCamWorld.x : desiredCamWorld.z;
+      const diff = desiredCoord - focusCoord;
+      if (Math.abs(diff) > 0.001) {
+        const t = (planeVal - focusCoord) / diff;
+        if (t >= 0 && t <= 1) {
+          const hitP = new THREE.Vector3().lerpVectors(focusWorld, desiredCamWorld, t);
+          const otherCoord = isX ? hitP.z : hitP.x;
+          // 교차점이 맵 내부에 실존하고, 높이 범위 내인 경우 유효
+          if (otherCoord >= -MAP_BOUNDS && otherCoord <= MAP_BOUNDS && hitP.y >= 0 && hitP.y <= 8.0) {
+            const wallDist = t * maxDist - wallMarginForCam;
+            hitDist = Math.min(hitDist, Math.max(0.1, wallDist));
+          }
+        }
+      }
+    };
+    
+    // 서벽 (x = -MAP_BOUNDS)
+    checkWallPlane(-MAP_BOUNDS + wallMarginForCam, true);
+    // 동벽 (x = MAP_BOUNDS)
+    checkWallPlane(MAP_BOUNDS - wallMarginForCam, true);
+    // 북벽 (z = -MAP_BOUNDS)
+    checkWallPlane(-MAP_BOUNDS + wallMarginForCam, false);
+    // 남벽 (z = MAP_BOUNDS)
+    checkWallPlane(MAP_BOUNDS - wallMarginForCam, false);
+    
+    // 8. 최종 도출된 거리로 카메라 로컬 위치 보정
+    const finalCamLocal = localTarget.clone().normalize().multiplyScalar(hitDist);
+    camera.position.copy(finalCamLocal);
+  }
+
   // Rotate localPlayer model if lying down
   if (localPlayerModel) {
     const starBody = localPlayerModel.getObjectByName('star_body');
     if (starBody) {
       const targetRotX = isLyingDown ? Math.PI / 2 : 0;
-      const targetPosY = isLyingDown ? 0.001 : 0.65;
+      const targetPosY = isLyingDown ? 0.05 : 0.65;
       starBody.rotation.x = THREE.MathUtils.lerp(starBody.rotation.x, targetRotX, dt * 8);
       starBody.position.y = THREE.MathUtils.lerp(starBody.position.y, targetPosY, dt * 8);
     }
@@ -4601,7 +5226,7 @@ function update(dt) {
   const model = localPlayer.getObjectByName('model');
   if (model) {
     const isMoving = (keysPressed['KeyW'] || keysPressed['KeyS'] || keysPressed['KeyA'] || keysPressed['KeyD'] || keysPressed['ArrowUp'] || keysPressed['ArrowDown'] || keysPressed['ArrowLeft'] || keysPressed['ArrowRight'] || isJoyActive) && !isLockedInPlace && !isFreeCam;
-    animateMannequinWalk(model, isMoving, isLyingDown);
+    animateMannequinWalk(model, isMoving && !isDead, isLyingDown && !isDead);
   }
 
   // Animate remote walking motions
@@ -4616,7 +5241,7 @@ function update(dt) {
         const starBody = model.getObjectByName('star_body');
         if (starBody) {
           const targetRotX = rpLying ? Math.PI / 2 : 0;
-          const targetPosY = rpLying ? 0.001 : 0.65;
+          const targetPosY = rpLying ? 0.05 : 0.65;
           starBody.rotation.x = THREE.MathUtils.lerp(starBody.rotation.x, targetRotX, dt * 8);
           starBody.position.y = THREE.MathUtils.lerp(starBody.position.y, targetPosY, dt * 8);
         } else {
@@ -4693,9 +5318,146 @@ function update(dt) {
   }
 }
 
+// Liang-Barsky line segment to box intersection CCD (지속적 충돌 감지)
+function getBoxSegmentIntersection(x0, z0, x1, z1, minX, maxX, minZ, maxZ) {
+  let t0 = 0.0;
+  let t1 = 1.0;
+  const dx = x1 - x0;
+  const dz = z1 - z0;
+
+  const p = [-dx, dx, -dz, dz];
+  const q = [x0 - minX, maxX - x0, z0 - minZ, maxZ - z0];
+
+  let hitFaceIdx = -1;
+
+  for (let i = 0; i < 4; i++) {
+    if (p[i] === 0) {
+      if (q[i] < 0) return null;
+    } else {
+      const t = q[i] / p[i];
+      if (p[i] < 0) {
+        if (t > t1) return null;
+        if (t > t0) {
+          t0 = t;
+          hitFaceIdx = i;
+        }
+      } else {
+        if (t < t0) return null;
+        if (t < t1) t1 = t;
+      }
+    }
+  }
+
+  if (t0 <= t1 && t0 >= 0 && t0 <= 1) {
+    // hitFaceIdx: 0 = West/Left (-x), 1 = East/Right (+x), 2 = North/Bottom (-z), 3 = South/Top (+z)
+    let normalX = 0;
+    let normalZ = 0;
+    if (hitFaceIdx === 0) normalX = -1;
+    else if (hitFaceIdx === 1) normalX = 1;
+    else if (hitFaceIdx === 2) normalZ = -1;
+    else if (hitFaceIdx === 3) normalZ = 1;
+    return { t: t0, nx: normalX, nz: normalZ };
+  }
+  return null;
+}
+
+// Line segment to circle intersection CCD (지속적 원형 충돌 감지)
+function getCircleSegmentIntersection(x0, z0, x1, z1, cx, cz, r) {
+  const dx = x1 - x0;
+  const dz = z1 - z0;
+  const fx = x0 - cx;
+  const fz = z0 - cz;
+
+  const a = dx * dx + dz * dz;
+  if (a < 0.0001) return null;
+
+  const b = 2 * (fx * dx + fz * dz);
+  const c = (fx * fx + fz * fz) - r * r;
+
+  const discriminant = b * b - 4 * a * c;
+  if (discriminant >= 0) {
+    const t = (-b - Math.sqrt(discriminant)) / (2 * a);
+    if (t >= 0 && t <= 1) {
+      // Normal vector pointing outwards from circle center to hit point
+      const hitX = x0 + t * dx;
+      const hitZ = z0 + t * dz;
+      let nx = hitX - cx;
+      let nz = hitZ - cz;
+      const len = Math.sqrt(nx * nx + nz * nz);
+      if (len > 0.001) {
+        nx /= len;
+        nz /= len;
+      } else {
+        nx = 1; nz = 0;
+      }
+      return { t: t, nx: nx, nz: nz };
+    }
+  }
+  return null;
+}
+
 // Fixed Update physics loop
 function fixedUpdate(fixedDt) {
-  if (gameState !== 'PLAYING' || !localPlayer || isDead || isGameFrozen) return;
+  if (gameState !== 'PLAYING' || !localPlayer || isGameFrozen) return;
+
+  if (isDead) {
+    // Spectator flying noclip mode
+    velocityY = 0;
+    isGrounded = false;
+    
+    // Calculate 3D fly direction based on camera orientation
+    const tempDir = new THREE.Vector3();
+    const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.getWorldQuaternion(new THREE.Quaternion()));
+    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.getWorldQuaternion(new THREE.Quaternion()));
+    forward.normalize();
+    right.normalize();
+    
+    const flyDir = new THREE.Vector3();
+    if (keysPressed['KeyW'] || keysPressed['ArrowUp']) flyDir.addScaledVector(forward, 1);
+    if (keysPressed['KeyS'] || keysPressed['ArrowDown']) flyDir.addScaledVector(forward, -1);
+    if (keysPressed['KeyA'] || keysPressed['ArrowLeft']) flyDir.addScaledVector(right, -1);
+    if (keysPressed['KeyD'] || keysPressed['ArrowRight']) flyDir.addScaledVector(right, 1);
+    
+    // Joystick movement support for mobile/iPad
+    let joyX = 0;
+    let joyZ = 0;
+    if (isJoyActive) {
+      joyX = joyMoveVector.x;
+      joyZ = joyMoveVector.y;
+      flyDir.addScaledVector(forward, -joyZ);
+      flyDir.addScaledVector(right, joyX);
+    }
+    
+    if (flyDir.lengthSq() > 0) {
+      flyDir.normalize();
+      const flySpeed = 15.0;
+      physicsPos.addScaledVector(flyDir, flySpeed * fixedDt);
+    }
+
+    // Clamp ghost coordinates to map boundaries to prevent escaping
+    const wallMargin = 0.5;
+    physicsPos.x = Math.max(-MAP_BOUNDS + wallMargin, Math.min(MAP_BOUNDS - wallMargin, physicsPos.x));
+    physicsPos.z = Math.max(-MAP_BOUNDS + wallMargin, Math.min(MAP_BOUNDS - wallMargin, physicsPos.z));
+    physicsPos.y = Math.max(0.1, Math.min(7.9, physicsPos.y));
+    
+    // Set ghost rotation to align with camera look rotation
+    const camRotY = new THREE.Euler().setFromQuaternion(camera.getWorldQuaternion(new THREE.Quaternion()), 'YXZ').y;
+    localPlayer.rotation.y = camRotY;
+    
+    // Sync to server using the valid physical position
+    socket.emit('move', {
+      x: physicsPos.x,
+      y: physicsPos.y,
+      z: physicsPos.z,
+      rotationY: localPlayer.rotation.y,
+      isCrouched: false,
+      isLyingDown: false,
+      isMoving: flyDir.lengthSq() > 0,
+      isDead: true
+    });
+    
+    return; // Skip all regular gravity and collision physics!
+  }
 
   // Define movement variables here so they are available early in the function scope
   let moveX = 0;
@@ -4800,30 +5562,59 @@ function fixedUpdate(fixedDt) {
     isJoyActive = false;
     isClimbing = false;
     isDescending = false;
-    return;
+  }
+
+  // Determine dynamic size of the player based on role and morph
+  baseRadius = 0.47;
+  charHeight = 1.4;
+  if (myRole === 'CHAMELEON') {
+    if (myCurrentMorph && myCurrentMorph.type && myCurrentMorph.type !== 'default') {
+      const morphSize = getMorphSize(myCurrentMorph.type);
+      baseRadius = morphSize.radius;
+      charHeight = morphSize.sy;
+    } else {
+      baseRadius = 0.47; // default chameleon player radius (matching 0.46m visual star tip)
+      charHeight = 1.3;
+    }
+  }
+
+  // If lying down, increase the collision radius to account for the rotated length!
+  if (isLyingDown) {
+    baseRadius = Math.max(baseRadius, charHeight * 0.5 + 0.02); // 0.67m to cover visual mannequin length (1.3m / 2 + 0.02m)
   }
 
   // 1. Calculate floor/ceiling Y bounds using vertical Raycasts against collidableObjects (AABB proxy meshes)
   let groundY = 0;
   let ceilY = 8.0;
 
-  // Downward raycast to find ground platform Y
+  // Downward raycast to find ground platform Y (multi-point check if lying down to support narrow props)
+  const checkPoints = [new THREE.Vector3(physicsPos.x, physicsPos.y + charHeight / 2, physicsPos.z)];
+  if (isLyingDown) {
+    const angle = localPlayer ? localPlayer.rotation.y : 0;
+    const dx = Math.sin(angle) * 0.5;
+    const dz = Math.cos(angle) * 0.5;
+    checkPoints.push(new THREE.Vector3(physicsPos.x + dx, physicsPos.y + charHeight / 2, physicsPos.z + dz));
+    checkPoints.push(new THREE.Vector3(physicsPos.x - dx, physicsPos.y + charHeight / 2, physicsPos.z - dz));
+  }
+
   const downRay = new THREE.Raycaster();
-  downRay.set(
-    new THREE.Vector3(physicsPos.x, physicsPos.y + 0.65, physicsPos.z),
-    new THREE.Vector3(0, -1, 0)
-  );
   downRay.near = 0;
   downRay.far = 10.0;
-  const downIntersects = downRay.intersectObjects(collidableObjects, true);
-  if (downIntersects.length > 0) {
-    groundY = downIntersects[0].point.y;
+  for (const pt of checkPoints) {
+    downRay.set(pt, new THREE.Vector3(0, -1, 0));
+    const downIntersects = downRay.intersectObjects(collidableObjects, true);
+    if (downIntersects.length > 0) {
+      const hitY = downIntersects[0].point.y;
+      if (hitY > groundY) {
+        groundY = hitY;
+      }
+    }
   }
 
   // Upward raycast to find ceiling platform Y
   const upRay = new THREE.Raycaster();
   upRay.set(
-    new THREE.Vector3(physicsPos.x, physicsPos.y + 0.65, physicsPos.z),
+    new THREE.Vector3(physicsPos.x, physicsPos.y + charHeight / 2, physicsPos.z),
     new THREE.Vector3(0, 1, 0)
   );
   upRay.near = 0;
@@ -4835,6 +5626,11 @@ function fixedUpdate(fixedDt) {
 
   if (!isFreeCam) {
     if (myRole === 'HUNTER') {
+      // Force disable flying for Hunter
+      isFlying = false;
+      isClimbing = false;
+      isDescending = false;
+
       // 2. Gravity physics for Hunter (Jump & Fall)
       velocityY -= 20.0 * fixedDt; // Gravity acceleration
       physicsPos.y += velocityY * fixedDt;
@@ -4847,7 +5643,7 @@ function fixedUpdate(fixedDt) {
       }
     } else {
       // Chameleon: isFlying 상태일 때는 공중 부양(Hovering) 물리 적용!
-      const safeCeilY = Math.max(0.0, ceilY - 1.4);
+      const safeCeilY = Math.max(0.0, ceilY - charHeight);
       const safeGroundY = Math.max(0.0, groundY);
       
       if (isFlying) {
@@ -4888,6 +5684,40 @@ function fixedUpdate(fixedDt) {
     }
     // Final security guard to guarantee player is never under the floor
     physicsPos.y = Math.max(0.0, physicsPos.y);
+
+    // Hard Y-clamping for multi_tier_platform steps to prevent vertical clipping (Step 1, 2, 3)
+    clientPropsData.forEach(prop => {
+      if (prop.name === 'multi_tier_platform') {
+        const px = prop.x;
+        const pz = prop.z;
+        const half1 = prop.sx / 2;
+        const half2 = half1 * 0.66;
+        const half3 = half1 * 0.33;
+
+        const inside1 = (physicsPos.x >= px - half1 && physicsPos.x <= px + half1 &&
+                         physicsPos.z >= pz - half1 && physicsPos.z <= pz + half1);
+        const inside2 = (physicsPos.x >= px - half2 && physicsPos.x <= px + half2 &&
+                         physicsPos.z >= pz - half2 && physicsPos.z <= pz + half2);
+        const inside3 = (physicsPos.x >= px - half3 && physicsPos.x <= px + half3 &&
+                         physicsPos.z >= pz - half3 && physicsPos.z <= pz + half3);
+
+        if (inside1) {
+          let targetY = 0.46; // 0.4m * 1.15
+          if (inside2) {
+            if (inside3 && physicsPos.y >= 1.15) { // 1.0m * 1.15
+              targetY = 1.38; // 1.2m * 1.15
+            } else if (physicsPos.y >= 0.69) { // 0.6m * 1.15
+              targetY = 0.92; // 0.8m * 1.15
+            }
+          }
+          if (physicsPos.y < targetY) {
+            physicsPos.y = targetY;
+            velocityY = 0;
+            isGrounded = true;
+          }
+        }
+      }
+    });
   }
 
   // 3. Horizontal movement + Raycast sweep and slide using cached collidableObjects (Optimized: runs ONLY when moving!)
@@ -4915,21 +5745,27 @@ function fixedUpdate(fixedDt) {
     const normalSpeed = myRole === 'CHAMELEON' && myCurrentMorph.type !== 'default' ? 6.5 : 10;
     const speed = isCrouched ? normalSpeed * 0.5 : normalSpeed;
     let moveDist = speed * fixedDt;
-    const radius = myRole === 'CHAMELEON' ? 0.1 : 0.42;
+    const radius = baseRadius * 1.0; // Use precise 1.0x charRadius directly in movement sweeps to prevent fighting
     const contactOffset = 0.001;
 
     let currentPos = physicsPos.clone();
     let currentDir = dir.clone();
     let remainingDist = moveDist;
 
-    // Execute 2-iteration raycasting sweep and slide collision algorithm
+    // Execute 2-iteration sweep and slide collision algorithm (Hybrid Raycast + CCD)
     for (let iter = 0; iter < 2; iter++) {
       if (remainingDist <= 0.001) break;
 
       let closestHit = null;
       let closestDist = Infinity;
-      const heights = [0.2, 0.9, 1.8];
+      let hitNormal = null;
+      const heights = [
+        0.1 * charHeight,
+        0.5 * charHeight,
+        0.9 * charHeight
+      ];
 
+      // 1. Raycast Sweep Check (Interior props, visual meshes, doors)
       for (const h of heights) {
         const origin = new THREE.Vector3(currentPos.x, currentPos.y + h, currentPos.z);
         const moveRay = new THREE.Raycaster();
@@ -4940,25 +5776,123 @@ function fixedUpdate(fixedDt) {
         const intersects = moveRay.intersectObjects(collidableObjects, true);
         if (intersects.length > 0) {
           const hit = intersects[0];
-          if (hit.distance < closestDist) {
-            closestDist = hit.distance;
+          const distToEdge = hit.distance - radius;
+          if (distToEdge < closestDist) {
+            closestDist = distToEdge;
             closestHit = hit;
+            hitNormal = null; // Compute from face normal later
           }
         }
       }
 
+      // 2. Mathematical CCD Sweep Check (Absolutely solid walls/props checking)
+      const nextPosProposedX = currentPos.x + currentDir.x * remainingDist;
+      const nextPosProposedZ = currentPos.z + currentDir.z * remainingDist;
+
+      collidersList.forEach(c => {
+        if (c.isDoor) return;
+
+        // Height overlap check (only CCD check if player vertical span overlaps with collider)
+        const charBottom = currentPos.y;
+        const charTop = currentPos.y + charHeight;
+        const cBottom = c.y - c.sy / 2;
+        const cTop = c.y + c.sy / 2;
+        if (charTop < cBottom || charBottom >= (cTop - 0.001)) return;
+
+        // If the player's center is already inside the collider's actual unexpanded boundary,
+        // skip the CCD check for this obstacle to prevent freezing.
+        // The static repulsion lock will safely push them out to the closest edge.
+        if (c.shape === 'cylinder') {
+          const r = c.sx / 2;
+          const dx = currentPos.x - c.x;
+          const dz = currentPos.z - c.z;
+          if (dx * dx + dz * dz < r * r) return;
+        } else {
+          const halfX = c.sx / 2;
+          const halfZ = c.sz / 2;
+          const minX = c.x - halfX;
+          const maxX = c.x + halfX;
+          const minZ = c.z - halfZ;
+          const maxZ = c.z + halfZ;
+          if (currentPos.x > minX && currentPos.x < maxX &&
+              currentPos.z > minZ && currentPos.z < maxZ) {
+            return;
+          }
+        }
+
+        // Direction check: only check collision if player is moving towards the obstacle boundary
+        if (c.shape === 'cylinder') {
+          const toCenterX = currentPos.x - c.x;
+          const toCenterZ = currentPos.z - c.z;
+          const dot = toCenterX * currentDir.x + toCenterZ * currentDir.z;
+          if (dot > 0) return; // Moving away from cylinder, skip!
+        } else {
+          const halfX = c.sx / 2;
+          const halfZ = c.sz / 2;
+          const cx = Math.max(c.x - halfX, Math.min(c.x + halfX, currentPos.x));
+          const cz = Math.max(c.z - halfZ, Math.min(c.z + halfZ, currentPos.z));
+          const fromBoxX = currentPos.x - cx;
+          const fromBoxZ = currentPos.z - cz;
+          if (fromBoxX * fromBoxX + fromBoxZ * fromBoxZ > 0.00001) {
+            const dot = fromBoxX * currentDir.x + fromBoxZ * currentDir.z;
+            if (dot > 0) return; // Moving away from the box boundary, skip!
+          }
+        }
+
+        if (c.shape === 'cylinder') {
+          const r = (c.sx / 2) + radius;
+          const intersection = getCircleSegmentIntersection(
+            currentPos.x, currentPos.z,
+            nextPosProposedX, nextPosProposedZ,
+            c.x, c.z, r
+          );
+          if (intersection) {
+            const dist = remainingDist * intersection.t;
+            if (dist < closestDist) {
+              closestDist = dist;
+              closestHit = { isCCD: true };
+              hitNormal = new THREE.Vector3(intersection.nx, 0, intersection.nz);
+            }
+          }
+        } else {
+          const halfX = c.sx / 2;
+          const halfZ = c.sz / 2;
+          const minX = c.x - halfX - radius;
+          const maxX = c.x + halfX + radius;
+          const minZ = c.z - halfZ - radius;
+          const maxZ = c.z + halfZ + radius;
+
+          const intersection = getBoxSegmentIntersection(
+            currentPos.x, currentPos.z,
+            nextPosProposedX, nextPosProposedZ,
+            minX, maxX, minZ, maxZ
+          );
+          if (intersection) {
+            const dist = remainingDist * intersection.t;
+            if (dist < closestDist) {
+              closestDist = dist;
+              closestHit = { isCCD: true };
+              hitNormal = new THREE.Vector3(intersection.nx, 0, intersection.nz);
+            }
+          }
+        }
+      });
+
       if (closestHit) {
-        const hit = closestHit;
         let snapPos;
         let worldNormal = null;
 
-        if (hit.face) {
-          worldNormal = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
+        if (closestHit.isCCD) {
+          worldNormal = hitNormal;
+          // Snap slightly outside using a tiny margin (contactOffset)
+          snapPos = currentPos.clone().addScaledVector(currentDir, closestDist - contactOffset);
+        } else if (closestHit.face) {
+          worldNormal = closestHit.face.normal.clone().transformDirection(closestHit.object.matrixWorld);
           worldNormal.y = 0;
           worldNormal.normalize();
-          snapPos = hit.point.clone().addScaledVector(worldNormal, radius + contactOffset);
+          snapPos = closestHit.point.clone().addScaledVector(worldNormal, radius + contactOffset);
         } else {
-          snapPos = hit.point.clone().subScaledVector(currentDir, radius + contactOffset);
+          snapPos = closestHit.point.clone().subScaledVector(currentDir, radius + contactOffset);
         }
 
         // Coordinate validity check!
@@ -4990,18 +5924,18 @@ function fixedUpdate(fixedDt) {
   }
 
   // 캐릭터 사물 파묻힘(Clipping) 오류를 100% 방쇄하는 물리 압출 척력 락 (Static Collision Repulsion Lock)
-  if (!isHunterFrozen && !isLockedInPlace && !isFreeCam) {
-    const charRadius = (myRole === 'CHAMELEON' ? 0.1 : 0.42) * 1.35; // 1.35x Early-Detection Margin Buffer to prevent any clipping/overlap
+  if (!isHunterFrozen && !isFreeCam) {
+    const charRadius = baseRadius * 1.0; // Early-Detection Margin Buffer based on dynamic morph size to prevent any clipping/overlap
     collidersList.forEach(c => {
       if (c.isDoor) return;
       
       const charBottom = physicsPos.y;
-      const charTop = physicsPos.y + 1.3;
+      const charTop = physicsPos.y + charHeight;
       const cBottom = c.y - c.sy / 2;
       const cTop = c.y + c.sy / 2;
       
-      // 윗면 마진 0.05m 보안: 지붕 바로 위 혹은 위에 딛고 있는 경우 수평 압출을 타지 않고 윗면 딛기로 흐름 유지!
-      if (charTop < cBottom || charBottom >= (cTop - 0.05)) return;
+      // 윗면 마진 0.001m 보안: 지붕 바로 위 혹은 위에 딛고 있는 경우 수평 압출을 타지 않고 윗면 딛기로 흐름 유지!
+      if (charTop < cBottom || charBottom >= (cTop - 0.001)) return;
       
       if (c.shape === 'cylinder') {
         const dx = physicsPos.x - c.x;
@@ -5041,8 +5975,8 @@ function fixedUpdate(fixedDt) {
     });
   }
 
-  // Clamp boundaries strictly inside outer walls (Tuned margin for absolute flush zero-gap for Chameleon)
-  const wallMargin = myRole === 'CHAMELEON' ? 0.01 : 1.6;
+  // Clamp boundaries strictly inside outer walls (Tuned margin based on dynamic morph size for Chameleon)
+  const wallMargin = myRole === 'CHAMELEON' ? baseRadius : 1.6;
   const clampedX = Math.max(-MAP_BOUNDS + wallMargin, Math.min(MAP_BOUNDS - wallMargin, physicsPos.x));
   const clampedZ = Math.max(-MAP_BOUNDS + wallMargin, Math.min(MAP_BOUNDS - wallMargin, physicsPos.z));
   
@@ -5514,6 +6448,23 @@ function animate() {
     spaceNebulaMesh.rotation.y += 0.003 * cappedDt; 
   }
 
+  // Update space dust particles floating behind the window
+  if (spaceParticles) {
+    const posArr = spaceParticles.geometry.attributes.position.array;
+    for (let i = 0; i < particleCount; i++) {
+      posArr[i * 3] += velocities[i].x * cappedDt * 1.5;
+      posArr[i * 3 + 1] += velocities[i].y * cappedDt * 1.5;
+      posArr[i * 3 + 2] += velocities[i].z * cappedDt * 1.5;
+
+      // Wrap around Y bounds (float up)
+      if (posArr[i * 3 + 1] > 18) {
+        posArr[i * 3 + 1] = -2;
+        posArr[i * 3] = (Math.random() * 60) - 30;
+      }
+    }
+    spaceParticles.geometry.attributes.position.needsUpdate = true;
+  }
+
   // Cable spark particles
   exposedWires.forEach(wire => {
     if (Math.random() < 0.05) {
@@ -5811,6 +6762,16 @@ document.addEventListener('DOMContentLoaded', () => {
       b: parseInt(result[3], 16)
     } : { r: 255, g: 255, b: 255 };
   }
+
+  // BGM toggle bindings
+  const lobbyBgmBtn = document.getElementById('bgm-toggle-btn');
+  if (lobbyBgmBtn) {
+    lobbyBgmBtn.addEventListener('click', toggleBGM);
+  }
+  const hudBgmBtn = document.getElementById('hud-bgm-toggle-btn');
+  if (hudBgmBtn) {
+    hudBgmBtn.addEventListener('click', toggleBGM);
+  }
 });
 
 function updateHostUI() {
@@ -5948,11 +6909,12 @@ function toggleStickToNearest() {
     }
 
     if (nearestObj && nearestObj.type === 'reactor') {
-      // Snap to reactor outer boundary (outer ring radius is 1.9, column is 1.6 + starHalfDepth for absolute flush zero-gap)
+      // Snap to reactor outer boundary (outer ring radius is 1.9, column is 1.6 + activePlayerRadius + starHalfDepth for absolute flush zero-gap)
       const angle = Math.atan2(physicsPos.z, physicsPos.x);
       const currentRadius = physicsPos.y >= 2.0 ? 1.9 : 1.6;
-      snapPos.x = Math.cos(angle) * (currentRadius + starHalfDepth);
-      snapPos.z = Math.sin(angle) * (currentRadius + starHalfDepth);
+      const activePlayerRadius = baseRadius * 1.0;
+      snapPos.x = Math.cos(angle) * (currentRadius + activePlayerRadius + starHalfDepth);
+      snapPos.z = Math.sin(angle) * (currentRadius + activePlayerRadius + starHalfDepth);
       
       // Face the reactor center (look from snap point inwards)
       localPlayer.rotation.y = Math.atan2(snapPos.x, snapPos.z);
@@ -5960,8 +6922,9 @@ function toggleStickToNearest() {
       const prop = nearestObj.data;
       const px = prop.x;
       const pz = prop.z;
-      const halfX = (((prop.sx || 0.8) * 1.4) / 2) + starHalfDepth;
-      const halfZ = (((prop.sz || 0.8) * 1.4) / 2) + starHalfDepth;
+      const activePlayerRadius = baseRadius * 1.0;
+      const halfX = (((prop.sx || 0.8) * 1.0) / 2) + activePlayerRadius + starHalfDepth;
+      const halfZ = (((prop.sz || 0.8) * 1.0) / 2) + activePlayerRadius + starHalfDepth;
       
       const dx = physicsPos.x - px;
       const dz = physicsPos.z - pz;
@@ -5977,12 +6940,13 @@ function toggleStickToNearest() {
       // Look at the stuck object
       localPlayer.rotation.y = Math.atan2(dx, dz);
     } else {
-      // Snap flush to nearest boundary wall (Account for star half-depth for absolute flush zero-gap)
+      // Snap flush to nearest boundary wall (Account for dynamic player radius + star half-depth for absolute flush zero-gap)
+      const activePlayerRadius = baseRadius * 1.0;
       const snapCoords = [
-        [-MAP_BOUNDS + starHalfDepth, physicsPos.z], // West
-        [MAP_BOUNDS - starHalfDepth, physicsPos.z],  // East
-        [physicsPos.x, -MAP_BOUNDS + starHalfDepth], // North
-        [physicsPos.x, MAP_BOUNDS - starHalfDepth]   // South
+        [-MAP_BOUNDS + activePlayerRadius + starHalfDepth, physicsPos.z], // West
+        [MAP_BOUNDS - activePlayerRadius - starHalfDepth, physicsPos.z],  // East
+        [physicsPos.x, -MAP_BOUNDS + activePlayerRadius + starHalfDepth], // North
+        [physicsPos.x, MAP_BOUNDS - activePlayerRadius - starHalfDepth]   // South
       ];
       
       let bestWallIdx = 0;
@@ -6075,8 +7039,236 @@ function updateScoreboardUI(scoreData) {
   });
 }
 
+// Sound effect synthesis helpers using Web Audio API
+function getAudioContext() {
+  if (audioListener && audioListener.context) {
+    return audioListener.context;
+  }
+  return THREE.AudioContext.getContext();
+}
+
+function playPewSound() {
+  const ctx = getAudioContext();
+  if (!ctx || ctx.state === 'suspended') return;
+
+  const now = ctx.currentTime;
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+
+  osc.type = 'triangle';
+  osc.frequency.setValueAtTime(800, now);
+  osc.frequency.exponentialRampToValueAtTime(150, now + 0.15);
+
+  gain.gain.setValueAtTime(0.2, now);
+  gain.gain.exponentialRampToValueAtTime(0.01, now + 0.15);
+
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+
+  osc.start(now);
+  osc.stop(now + 0.15);
+}
+
+function playTingSound() {
+  const ctx = getAudioContext();
+  if (!ctx || ctx.state === 'suspended') return;
+
+  const now = ctx.currentTime;
+  const osc1 = ctx.createOscillator();
+  const osc2 = ctx.createOscillator();
+  const gain = ctx.createGain();
+
+  osc1.type = 'sine';
+  osc1.frequency.setValueAtTime(2000, now);
+  
+  osc2.type = 'sine';
+  osc2.frequency.setValueAtTime(3200, now);
+
+  gain.gain.setValueAtTime(0.12, now);
+  gain.gain.exponentialRampToValueAtTime(0.01, now + 0.12);
+
+  osc1.connect(gain);
+  osc2.connect(gain);
+  gain.connect(ctx.destination);
+
+  osc1.start(now);
+  osc2.start(now);
+  osc1.stop(now + 0.12);
+  osc2.stop(now + 0.12);
+}
+
+function playQuackSound() {
+  const ctx = getAudioContext();
+  if (!ctx || ctx.state === 'suspended') return;
+
+  const now = ctx.currentTime;
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+
+  osc.type = 'triangle';
+  osc.frequency.setValueAtTime(450, now);
+  osc.frequency.quadraticRampToValueAtTime(850, now + 0.07);
+  osc.frequency.exponentialRampToValueAtTime(350, now + 0.22);
+
+  gain.gain.setValueAtTime(0.3, now);
+  gain.gain.linearRampToValueAtTime(0.3, now + 0.08);
+  gain.gain.exponentialRampToValueAtTime(0.01, now + 0.22);
+
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+
+  osc.start(now);
+  osc.stop(now + 0.22);
+}
+
+function playGhostLaughSound() {
+  const ctx = getAudioContext();
+  if (!ctx || ctx.state === 'suspended') return;
+
+  const now = ctx.currentTime;
+  const notes = [220, 260, 310, 360, 420];
+  const duration = 0.08;
+  const interval = 0.11;
+
+  notes.forEach((freq, idx) => {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    const t = now + idx * interval;
+
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(freq, t);
+    osc.frequency.linearRampToValueAtTime(freq + 40, t + duration);
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(freq * 1.5, t);
+
+    gain.gain.setValueAtTime(0.12, t);
+    gain.gain.exponentialRampToValueAtTime(0.005, t + duration);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+
+    osc.start(t);
+    osc.stop(t + duration + 0.02);
+  });
+}
+
+let winSirenInterval = null;
+function startWinSiren() {
+  const ctx = getAudioContext();
+  if (!ctx || ctx.state === 'suspended') return;
+
+  stopWinSiren();
+  let count = 0;
+  
+  const playSirenBeep = () => {
+    if (count > 16) {
+      stopWinSiren();
+      return;
+    }
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    
+    osc.type = 'sine';
+    const startFreq = count % 2 === 0 ? 550 : 880;
+    const endFreq = count % 2 === 0 ? 880 : 550;
+    
+    osc.frequency.setValueAtTime(startFreq, now);
+    osc.frequency.linearRampToValueAtTime(endFreq, now + 0.45);
+    
+    gain.gain.setValueAtTime(0.15, now);
+    gain.gain.exponentialRampToValueAtTime(0.01, now + 0.45);
+    
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    
+    osc.start(now);
+    osc.stop(now + 0.45);
+    count++;
+  };
+  
+  playSirenBeep();
+  winSirenInterval = setInterval(playSirenBeep, 500);
+}
+
+function stopWinSiren() {
+  if (winSirenInterval) {
+    clearInterval(winSirenInterval);
+    winSirenInterval = null;
+  }
+}
+
+function playVuvuzelaSound() {
+  const ctx = getAudioContext();
+  if (!ctx || ctx.state === 'suspended') return;
+
+  const now = ctx.currentTime;
+  const freqs = [185, 220, 277, 370];
+  
+  freqs.forEach((freq, idx) => {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    const filter = ctx.createBiquadFilter();
+
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(freq, now);
+    osc.frequency.linearRampToValueAtTime(freq + (idx === 0 ? 3 : -3), now + 3.0);
+
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(freq * 3, now);
+    
+    gain.gain.setValueAtTime(0, now);
+    gain.gain.linearRampToValueAtTime(0.08, now + 0.1);
+    gain.gain.linearRampToValueAtTime(0.06, now + 2.5);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 3.0);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+
+    osc.start(now);
+    osc.stop(now + 3.0);
+  });
+}
+
+function playHeartbeatSound() {
+  const ctx = getAudioContext();
+  if (!ctx || ctx.state === 'suspended') return;
+
+  const now = ctx.currentTime;
+  
+  const osc1 = ctx.createOscillator();
+  const gain1 = ctx.createGain();
+  osc1.type = 'sine';
+  osc1.frequency.setValueAtTime(55, now);
+  gain1.gain.setValueAtTime(0, now);
+  gain1.gain.linearRampToValueAtTime(0.35, now + 0.03);
+  gain1.gain.exponentialRampToValueAtTime(0.01, now + 0.12);
+  osc1.connect(gain1);
+  gain1.connect(ctx.destination);
+  osc1.start(now);
+  osc1.stop(now + 0.15);
+
+  const osc2 = ctx.createOscillator();
+  const gain2 = ctx.createGain();
+  const delay = 0.14;
+  osc2.type = 'sine';
+  osc2.frequency.setValueAtTime(50, now + delay);
+  gain2.gain.setValueAtTime(0, now + delay);
+  gain2.gain.linearRampToValueAtTime(0.28, now + delay + 0.03);
+  gain2.gain.exponentialRampToValueAtTime(0.01, now + delay + 0.15);
+  osc2.connect(gain2);
+  gain2.connect(ctx.destination);
+  osc2.start(now + delay);
+  osc2.stop(now + delay + 0.2);
+}
+
 function play3DTaunt(playerId, tx, ty, tz) {
   if (!audioListener) return;
+  if (myRole !== 'HUNTER') return;
   
   const ctx = audioListener.context;
   if (!ctx) return;
@@ -6085,11 +7277,16 @@ function play3DTaunt(playerId, tx, ty, tz) {
   posAudio.setRefDistance(2.0); // Better near distance spatial panning (Request 4!)
   posAudio.setMaxDistance(50.0);
   posAudio.setRolloffFactor(1.0); // Standard linear rolloff to propagate further (Request 4!)
+  posAudio.setDistanceModel('inverse');
+  if (posAudio.panner) {
+    posAudio.panner.panningModel = 'HRTF';
+  }
   
   const soundSource = new THREE.Object3D();
   soundSource.position.set(tx, ty, tz);
   scene.add(soundSource);
   soundSource.add(posAudio);
+  soundSource.updateMatrixWorld(true);
 
   // 3D 도발 링 비활성화됨 (붉은 이펙트 제거)
   
@@ -6097,9 +7294,9 @@ function play3DTaunt(playerId, tx, ty, tz) {
   for (let i = 0; i < playerId.length; i++) {
     hash = playerId.charCodeAt(i) + ((hash << 5) - hash);
   }
-  const soundType = Math.abs(hash) % 3; // 0, 1, 2
+  const soundType = Math.abs(hash) % 2; // 0 or 1 for Squeak / Teasing sound
   
-  const duration = 0.8;
+  const duration = soundType === 0 ? 0.4 : 0.55;
   const osc = ctx.createOscillator();
   const gain = ctx.createGain();
   
@@ -6109,46 +7306,34 @@ function play3DTaunt(playerId, tx, ty, tz) {
   const now = ctx.currentTime;
   
   if (soundType === 0) {
-    // 1. 방귀 소리 (Fart Synth)
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(95, now);
-    osc.frequency.exponentialRampToValueAtTime(45, now + duration);
+    // 1. 삑삑이 장난감 소리 (Squeaky Toy Sound)
+    osc.type = 'triangle';
+    gain.gain.setValueAtTime(0, now);
     
-    gain.gain.setValueAtTime(0.0, now);
-    gain.gain.linearRampToValueAtTime(0.7, now + 0.05);
-    for (let t = 0.05; t < duration; t += 0.05) {
-      const vol = 0.4 + 0.3 * Math.sin(t * 70);
-      gain.gain.setValueAtTime(vol * (1 - t/duration), now + t);
-    }
-    gain.gain.setValueAtTime(0.0, now + duration);
-  } else if (soundType === 1) {
-    // 2. 삐용 레이저 사운드 (Laser / Boing Sweep)
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(900, now);
-    osc.frequency.exponentialRampToValueAtTime(120, now + duration);
+    osc.frequency.setValueAtTime(1800, now);
+    osc.frequency.exponentialRampToValueAtTime(2400, now + 0.08);
+    gain.gain.linearRampToValueAtTime(0.8, now + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.01, now + 0.15);
     
-    gain.gain.setValueAtTime(0.0, now);
-    gain.gain.linearRampToValueAtTime(0.6, now + 0.05);
+    const delay = 0.18;
+    osc.frequency.setValueAtTime(2200, now + delay);
+    osc.frequency.exponentialRampToValueAtTime(1500, now + delay + 0.1);
+    gain.gain.setValueAtTime(0, now + delay);
+    gain.gain.linearRampToValueAtTime(0.8, now + delay + 0.02);
     gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
   } else {
-    // 3. 띠용-띠용 장난꾸러기 웃음소리 (Laugh Chirp / Pitch Trill)
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(500, now);
-    gain.gain.setValueAtTime(0.0, now);
-    
-    const chirpCount = 3;
-    const step = duration / chirpCount;
-    for (let i = 0; i < chirpCount; i++) {
-      const startT = now + i * step;
-      const endT = startT + step;
-      
-      osc.frequency.setValueAtTime(500 + i * 150, startT);
-      osc.frequency.exponentialRampToValueAtTime(900 + i * 150, startT + step * 0.7);
-      
-      gain.gain.setValueAtTime(0.0, startT);
-      gain.gain.linearRampToValueAtTime(0.5, startT + step * 0.1);
-      gain.gain.exponentialRampToValueAtTime(0.001, endT);
+    // 2. 얄미운 메롱 소리 (Teasing Raspberry Sound)
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(150, now);
+    for (let i = 0; i < 10; i++) {
+      const t = now + (i * 0.05);
+      osc.frequency.setValueAtTime(i % 2 === 0 ? 120 : 180, t);
     }
+    osc.frequency.exponentialRampToValueAtTime(60, now + duration);
+    
+    gain.gain.setValueAtTime(0, now);
+    gain.gain.linearRampToValueAtTime(0.7, now + 0.05);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
   }
   
   osc.start(now);
@@ -6308,9 +7493,9 @@ function createFamousPaintings() {
   
   // 6개 액자의 벽면 부착 좌표 구성 (MAP_BOUNDS=30, 높이 y=4.0m)
   const paintingSpawns = [
-    { x: -14.0, y: 4.0, z: -MAP_BOUNDS + 0.08, rotY: 0, painter: painters[0] }, // 북벽 좌
-    { x: 14.0, y: 4.0, z: -MAP_BOUNDS + 0.08, rotY: 0, painter: painters[1] },  // 북벽 우
-    { x: 0, y: 4.0, z: MAP_BOUNDS - 0.08, rotY: Math.PI, painter: painters[2] },  // 남벽 중앙
+    { x: -12.0, y: 4.0, z: MAP_BOUNDS - 0.08, rotY: Math.PI, painter: painters[0] }, // 남벽 좌
+    { x: 12.0, y: 4.0, z: MAP_BOUNDS - 0.08, rotY: Math.PI, painter: painters[1] },  // 남벽 우
+    { x: 0, y: 4.0, z: MAP_BOUNDS - 0.08, rotY: Math.PI, painter: painters[2] },     // 남벽 중앙
     { x: MAP_BOUNDS - 0.08, y: 4.0, z: -12.0, rotY: -Math.PI / 2, painter: painters[3] }, // 동벽 북부
     { x: MAP_BOUNDS - 0.08, y: 4.0, z: 12.0, rotY: -Math.PI / 2, painter: painters[4] },  // 동벽 남부
     { x: -MAP_BOUNDS + 0.08, y: 4.0, z: 0, rotY: Math.PI / 2, painter: painters[5] }    // 서벽 중앙

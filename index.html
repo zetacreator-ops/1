@@ -80,8 +80,9 @@
   <!-- HUD Interface Overlay -->
   <div id="hud" class="hud-container">
     <!-- Top Bar: Game status, Timer, Score -->
-    <div class="hud-top-bar">
+    <div class="hud-top-bar" style="display: flex; justify-content: space-between; align-items: center; width: 100%;">
       <div class="game-logo">SPACESHIP <span class="neon-text-pink">CHAMELEON</span></div>
+      <button id="hud-bgm-toggle-btn" class="neon-btn hidden" style="margin-top: 0; padding: 4px 10px; font-size: 0.75rem; border-color: #8e9bb0; color: #8e9bb0; background: rgba(0,0,0,0.4); width: auto; pointer-events: auto; z-index: 100; font-family: 'Outfit', sans-serif; height: 32px; line-height: 22px;">🎵 BGM OFF</button>
       <div class="hud-stats">
         <div class="stat-box">
           <span id="timer-val" class="stat-value" style="font-size: 3.5rem; font-weight: 900; color: #ff3131; text-shadow: 0 0 15px rgba(255, 49, 49, 0.7); font-family: 'Outfit', sans-serif; position: absolute; top: 20px; left: 50%; transform: translateX(-50%);"></span>
@@ -226,7 +227,7 @@
               </div>
             </div>
 
-            <div class="input-group" style="margin-top: 10px; margin-bottom: 0;">
+            <div class="input-group" style="margin-top: 10px; margin-bottom: 10px;">
               <label for="game-duration-select">게임 시간 설정</label>
               <select id="game-duration-select" style="background:#11161b; color:#fff; border:1px solid #00f0ff; padding:8px; border-radius:8px; width:100%; outline:none; font-family:'Outfit', sans-serif;">
                 <option value="60">60초 (1분)</option>
@@ -235,6 +236,14 @@
                 <option value="240">240초 (4분)</option>
                 <option value="300">300초 (5분)</option>
               </select>
+            </div>
+
+            <div id="lobby-bgm-container" class="input-group hidden" style="margin-top: 10px; margin-bottom: 0;">
+              <label>배경 음악 (BGM)</label>
+              <div style="display: flex; align-items: center; justify-content: space-between; background: rgba(0,0,0,0.3); padding: 8px; border-radius: 8px; border: 1px solid rgba(0, 240, 255, 0.2);">
+                <span style="color: #00f0ff; font-size: 0.85rem; font-weight: 600; text-shadow: 0 0 5px rgba(0, 240, 255, 0.3);">🎵 Gourmet Race</span>
+                <button id="bgm-toggle-btn" class="role-btn" style="padding: 4px 10px; border-color: #8e9bb0; color: #8e9bb0; width: 90px; font-size: 0.8rem; margin: 0;">🎵 재생하기</button>
+              </div>
             </div>
           </div>
         </div>
@@ -287,6 +296,6 @@
   <!-- Brush Circle Overlay Indicator -->
   <div id="brush-circle" class="brush-circle-indicator hidden"></div>
 
-  <script src="game.js?v=20260708_1846"></script>
+  <script src="game.js?v=20260716_1848"></script>
 </body>
 </html>
