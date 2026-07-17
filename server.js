@@ -266,7 +266,7 @@ function generateProps() {
     if (rawType === 'emergency_station') {
       sx = 1.2; sz = 0.7; sy = 2.0;
     } else if (rawType === 'giant_donut') {
-      sx = 5.0; sz = 5.0; sy = 5.0;
+      sx = 6.2; sz = 6.2; sy = 1.4; // True visual torus boundaries
     } else if (rawType === 'ice_cream_tower') {
       sx = 4.2; sz = 4.2; sy = 7.8;
     } else if (rawType === 'giant_duck') {

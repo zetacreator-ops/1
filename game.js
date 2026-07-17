@@ -840,6 +840,34 @@ function rebuildColliders() {
       return;
     }
 
+    if (prop.name === 'giant_donut') {
+      // Generate a ring of 12 box colliders to represent the torus shape with an empty center
+      const segments = 12;
+      const majorRadius = 1.6 * 1.4; // 2.24m
+      const tubeRadius = 0.6 * 1.4;  // 0.84m
+      const segmentWidth = tubeRadius * 2; // 1.68m
+      const segmentHeight = 0.6 * 2 * 1.15; // 1.38m (actual visual height of the donut)
+      const segmentLength = 1.4; // Slightly wider than 2*PI*R/12 (1.17m) to close gaps
+
+      for (let i = 0; i < segments; i++) {
+        const angle = (i / segments) * Math.PI * 2;
+        const segX = prop.x + Math.cos(angle) * majorRadius;
+        const segZ = prop.z + Math.sin(angle) * majorRadius;
+        
+        collidersList.push({
+          x: segX,
+          y: segmentHeight / 2,
+          z: segZ,
+          sx: segmentWidth,
+          sy: segmentHeight,
+          sz: segmentLength,
+          shape: 'box',
+          rotationY: angle
+        });
+      }
+      return;
+    }
+
     let shape = 'box';
     if (prop.name === 'oxygen_tank' || prop.name === 'hazmat_barrel' || prop.name === 'warning_light' || prop.name === 'hydroponic_pod') {
       shape = 'cylinder';
@@ -911,6 +939,9 @@ function rebuildColliders() {
     }
     const mesh = new THREE.Mesh(geom, collMat);
     mesh.position.set(c.x, c.y, c.z);
+    if (c.rotationY !== undefined) {
+      mesh.rotation.y = c.rotationY;
+    }
     mesh.updateMatrixWorld(true);
     
     collisionGroup.add(mesh);
@@ -4109,6 +4140,10 @@ function onCanvasMouseDown(e) {
   startClickPos = { x: e.clientX, y: e.clientY };
   lastMousePos = { x: e.clientX, y: e.clientY };
 
+  if (myRole === 'HUNTER' && !isTouchDevice && !isDead) {
+    requestPointerLock();
+  }
+
   // Eyedropper floor and props color picking handler
   if (isEyedropperActive && myRole === 'CHAMELEON') {
     const mouse = new THREE.Vector2();
@@ -4191,6 +4226,7 @@ function onCanvasMouseDown(e) {
 
 function onCanvasMouseMove(e) {
   if (gameState !== 'PLAYING') return;
+  if (myRole === 'HUNTER') return; // Hunter uses pointer lock for free mouse look (no drag)
   if (isPointerLocked) return; // Rotation is handled in onMouseMoveFPS when pointer is locked
 
   // 브러쉬 모드가 활성화되어 있으면 마우스 다운 여부와 상관없이 브러쉬 서클이 마우스를 실시간으로 따라다니게 함
@@ -4219,12 +4255,6 @@ function onCanvasMouseMove(e) {
   
   if (Math.abs(e.clientX - startClickPos.x) > 4 || Math.abs(e.clientY - startClickPos.y) > 4) {
     hasDragged = true;
-
-    // Acquire pointer lock for Hunter drag rotation when they actually start dragging
-    if (myRole === 'HUNTER' && !isDragRotating && !isTouchDevice && !isDead && !isGameFrozen) {
-      isDragRotating = true;
-      requestPointerLock();
-    }
   }
   
   if (!isBrushActive) {
@@ -4402,7 +4432,7 @@ function requestPointerLock() {
     }
     return;
   }
-  if (isDragRotating && gameState === 'PLAYING' && !isDead && !isTouchDevice) {
+  if (gameState === 'PLAYING' && !isDead && !isTouchDevice) {
     canvasContainer.requestPointerLock();
   }
 }
@@ -4410,22 +4440,22 @@ function requestPointerLock() {
 function onPointerLockChange() {
   if (isTouchDevice || myRole !== 'HUNTER') return;
   if (document.pointerLockElement === canvasContainer) {
-    if (!isDragRotating) {
-      // Cancel late pointer lock if user already released mouse button
-      document.exitPointerLock();
-      isPointerLocked = false;
-      return;
-    }
     isPointerLocked = true;
     lastPointerLockTime = Date.now(); // Track lock timestamp to prevent jumpy frames
     accumulatedMouseX = 0; // Reset look accumulators on focus
     accumulatedMouseY = 0;
     aimBlocker.classList.add('hidden');
+    if (crosshair) {
+      crosshair.classList.remove('hidden');
+    }
   } else {
     isPointerLocked = false;
     isDragRotating = false; // Reset drag rotating state on escape/loss of lock
     accumulatedMouseX = 0;
     accumulatedMouseY = 0;
+    if (crosshair) {
+      crosshair.classList.add('hidden');
+    }
     if (gameState === 'PLAYING' && !isDead) {
       aimBlocker.classList.remove('hidden');
     }
@@ -4433,7 +4463,7 @@ function onPointerLockChange() {
 }
 
 function onMouseMoveFPS(event) {
-  if (!isPointerLocked || !isDragRotating || !localPlayer || isDead || isTouchDevice || myRole !== 'HUNTER' || isGameFrozen) return;
+  if (!isPointerLocked || !localPlayer || isDead || isTouchDevice || myRole !== 'HUNTER' || isGameFrozen) return;
 
   // 1. Skip jumpy mouse movements immediately after locking pointer (within 150ms)
   if (Date.now() - lastPointerLockTime < 150) {
