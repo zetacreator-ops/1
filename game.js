@@ -3531,6 +3531,7 @@ function setupSockets() {
     updateScoreboardUI(scoreData);
     myRole = myData.role;
     isDead = false;
+    isFreeCam = false;
     if (camera) {
       camera.layers.disable(1); // Hide ghosts from living players at round start
     }
@@ -3637,6 +3638,7 @@ function setupSockets() {
     
     const camoPaletteOverlay = document.getElementById('camo-color-palette');
     isLockedInPlace = false; // Reset lock
+    isFreeCam = false; // Revert free spectator cam back to default gameplay cam on round transition
     
     if (myRole === 'HUNTER') {
       if (myRoleVal) myRoleVal.style.color = '#ff3131';
@@ -5013,6 +5015,15 @@ function setupTouchControls() {
       e.preventDefault();
       isDescending = false;
       touchDescendBtn.classList.remove('active-touch-climb');
+    });
+  }
+
+  if (touchTauntBtn) {
+    touchTauntBtn.addEventListener('touchstart', (e) => {
+      e.preventDefault();
+      if (gameState === 'PLAYING' && myRole === 'CHAMELEON' && !isDead && !isGameFrozen) {
+        socket.emit('taunt', { x: physicsPos.x, y: physicsPos.y, z: physicsPos.z });
+      }
     });
   }
 }
