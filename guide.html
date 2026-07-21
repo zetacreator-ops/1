@@ -1,0 +1,1157 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>SPACESHIP CHAMELEON - 초간단 게임 가이드 🚀</title>
+  
+  <!-- Google Fonts: Jua (동글동글 초등 폰트), Gowun Dodum, Gamja Flower -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Gamja+Flower&family=Jua&family=Gowun+Dodum&display=swap" rel="stylesheet">
+
+  <style>
+    :root {
+      --bg-dark-lavender: #190f2a;
+      --bg-card: rgba(38, 23, 62, 0.85);
+      --bg-card-border: rgba(189, 147, 249, 0.3);
+      --pastel-pink: #ff79c6;
+      --pastel-cyan: #8be9fd;
+      --pastel-yellow: #f1fa8c;
+      --pastel-green: #50fa7b;
+      --pastel-purple: #bd93f9;
+      --pastel-orange: #ffb86c;
+      --text-white: #ffffff;
+      --font-rounded: 'Jua', 'Gamja Flower', sans-serif;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    body {
+      background-color: var(--bg-dark-lavender);
+      background-image: 
+        radial-gradient(circle at 20% 20%, rgba(189, 147, 249, 0.15) 0%, transparent 40%),
+        radial-gradient(circle at 80% 80%, rgba(255, 121, 198, 0.12) 0%, transparent 40%),
+        radial-gradient(circle at 50% 50%, rgba(139, 233, 253, 0.08) 0%, transparent 60%);
+      color: var(--text-white);
+      font-family: var(--font-rounded);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 20px 15px 40px 15px;
+      overflow-x: hidden;
+    }
+
+    /* Floating Space Particles Animation */
+    .bg-stars {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 0;
+      overflow: hidden;
+    }
+    .star {
+      position: absolute;
+      background: white;
+      border-radius: 50%;
+      opacity: 0.6;
+      animation: floatStar 4s ease-in-out infinite alternate;
+    }
+    @keyframes floatStar {
+      0% { transform: translateY(0px) scale(0.8); opacity: 0.3; }
+      100% { transform: translateY(-15px) scale(1.2); opacity: 0.9; }
+    }
+
+    /* Container Wrapper */
+    .guide-container {
+      width: 100%;
+      max-width: 1050px;
+      z-index: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 28px;
+    }
+
+    /* Hero Banner Header */
+    .hero-header {
+      background: linear-gradient(135deg, rgba(46, 27, 78, 0.9), rgba(27, 15, 48, 0.9));
+      border: 3px solid var(--pastel-purple);
+      border-radius: 28px;
+      padding: 24px 20px;
+      text-align: center;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5), 0 0 20px rgba(189, 147, 249, 0.3);
+      position: relative;
+      overflow: hidden;
+    }
+    
+    .hero-banner-img {
+      max-width: 100%;
+      height: auto;
+      max-height: 180px;
+      object-fit: cover;
+      border-radius: 18px;
+      border: 2px solid var(--pastel-cyan);
+      margin-bottom: 15px;
+      box-shadow: 0 6px 16px rgba(0,0,0,0.4);
+    }
+
+    .title-badge {
+      display: inline-block;
+      background: linear-gradient(90deg, #ff79c6, #bd93f9);
+      color: #190f2a;
+      font-size: 1.2rem;
+      padding: 6px 18px;
+      border-radius: 30px;
+      font-weight: bold;
+      margin-bottom: 10px;
+      box-shadow: 0 4px 12px rgba(255, 121, 198, 0.4);
+      animation: pulseBadge 2s infinite alternate;
+    }
+    @keyframes pulseBadge {
+      0% { transform: scale(1); }
+      100% { transform: scale(1.05); }
+    }
+
+    .main-title {
+      font-size: 2.8rem;
+      letter-spacing: 1px;
+      background: linear-gradient(180deg, #ffffff 30%, #f1fa8c 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      text-shadow: 0 4px 15px rgba(241, 250, 140, 0.3);
+      margin-bottom: 8px;
+      line-height: 1.2;
+    }
+
+    .sub-title {
+      font-size: 1.3rem;
+      color: var(--pastel-cyan);
+      text-shadow: 0 2px 4px rgba(0,0,0,0.5);
+    }
+
+    .btn-play-header {
+      position: absolute;
+      right: 20px;
+      top: 20px;
+      background: linear-gradient(135deg, var(--pastel-green), #26d0ce);
+      color: #0e2714;
+      font-family: var(--font-rounded);
+      font-size: 1.15rem;
+      padding: 10px 20px;
+      border-radius: 20px;
+      text-decoration: none;
+      font-weight: bold;
+      box-shadow: 0 4px 15px rgba(80, 250, 123, 0.4);
+      transition: all 0.2s ease;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .btn-play-header:hover {
+      transform: translateY(-3px) scale(1.05);
+      box-shadow: 0 8px 25px rgba(80, 250, 123, 0.6);
+    }
+
+    /* Section 1: Role Cards (Card UI) */
+    .section-title {
+      font-size: 1.8rem;
+      color: var(--pastel-yellow);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 15px;
+      text-shadow: 0 2px 8px rgba(0,0,0,0.4);
+    }
+    .section-title span {
+      background: rgba(241, 250, 140, 0.2);
+      padding: 4px 12px;
+      border-radius: 12px;
+      font-size: 1.4rem;
+    }
+
+    .role-cards-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 20px;
+    }
+
+    .role-card {
+      background: var(--bg-card);
+      backdrop-filter: blur(10px);
+      border-radius: 26px;
+      padding: 26px 22px;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      box-shadow: 0 10px 25px rgba(0, 0, 0, 0.4);
+      transition: transform 0.3s ease, box-shadow 0.3s ease;
+    }
+    .role-card:hover {
+      transform: translateY(-6px);
+    }
+
+    /* Chameleon Card Styling */
+    .role-card.chameleon {
+      border: 3px solid var(--pastel-pink);
+      box-shadow: 0 10px 25px rgba(255, 121, 198, 0.2);
+    }
+    .role-card.chameleon:hover {
+      box-shadow: 0 15px 35px rgba(255, 121, 198, 0.4);
+    }
+
+    /* Hunter Card Styling */
+    .role-card.hunter {
+      border: 3px solid var(--pastel-cyan);
+      box-shadow: 0 10px 25px rgba(139, 233, 253, 0.2);
+    }
+    .role-card.hunter:hover {
+      box-shadow: 0 15px 35px rgba(139, 233, 253, 0.4);
+    }
+
+    .card-header-badge {
+      align-self: flex-start;
+      padding: 6px 16px;
+      border-radius: 20px;
+      font-size: 1.15rem;
+      font-weight: bold;
+      margin-bottom: 14px;
+    }
+    .chameleon .card-header-badge {
+      background: var(--pastel-pink);
+      color: #2b081e;
+    }
+    .hunter .card-header-badge {
+      background: var(--pastel-cyan);
+      color: #07252d;
+    }
+
+    .card-avatar-box {
+      width: 100%;
+      height: 150px;
+      background: rgba(15, 8, 30, 0.6);
+      border-radius: 18px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin-bottom: 18px;
+      position: relative;
+      overflow: hidden;
+      border: 2px dashed rgba(255, 255, 255, 0.15);
+    }
+
+    /* SVG Character Styling */
+    .chameleon-svg-icon {
+      width: 110px;
+      height: 110px;
+      transition: filter 0.3s ease;
+      filter: drop-shadow(0 4px 10px rgba(0,0,0,0.4));
+    }
+
+    .hunter-svg-icon {
+      width: 110px;
+      height: 110px;
+      filter: drop-shadow(0 4px 10px rgba(0,0,0,0.4));
+    }
+
+    .card-goal-box {
+      background: rgba(255, 255, 255, 0.08);
+      border-radius: 16px;
+      padding: 14px 16px;
+      margin-bottom: 18px;
+      border-left: 5px solid var(--pastel-yellow);
+    }
+
+    .card-goal-title {
+      font-size: 1.45rem;
+      color: var(--pastel-yellow);
+      margin-bottom: 4px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .card-goal-desc {
+      font-size: 1.15rem;
+      line-height: 1.45;
+      color: #f8f8f2;
+      word-break: keep-all;
+    }
+
+    .feature-list {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .feature-item {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      font-size: 1.1rem;
+      background: rgba(0, 0, 0, 0.2);
+      padding: 10px 12px;
+      border-radius: 12px;
+    }
+    .feature-icon {
+      font-size: 1.3rem;
+      flex-shrink: 0;
+    }
+
+    /* Interactive Mini Demo inside Cards */
+    .chameleon-demo-controls {
+      margin-top: 14px;
+      background: rgba(255, 121, 198, 0.12);
+      border: 1px solid var(--pastel-pink);
+      padding: 10px;
+      border-radius: 14px;
+      text-align: center;
+    }
+    .chameleon-demo-title {
+      font-size: 0.95rem;
+      color: var(--pastel-pink);
+      margin-bottom: 6px;
+    }
+    .color-swatch-group {
+      display: flex;
+      justify-content: center;
+      gap: 8px;
+    }
+    .color-swatch-btn {
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      border: 2px solid white;
+      cursor: pointer;
+      transition: transform 0.2s ease;
+    }
+    .color-swatch-btn:hover {
+      transform: scale(1.25);
+    }
+
+    .hunter-demo-controls {
+      margin-top: 14px;
+      background: rgba(139, 233, 253, 0.12);
+      border: 1px solid var(--pastel-cyan);
+      padding: 10px;
+      border-radius: 14px;
+      text-align: center;
+    }
+    .hunter-demo-btn {
+      background: linear-gradient(90deg, #8be9fd, #50fa7b);
+      color: #0b2027;
+      border: none;
+      padding: 8px 16px;
+      border-radius: 16px;
+      font-family: var(--font-rounded);
+      font-size: 1.05rem;
+      font-weight: bold;
+      cursor: pointer;
+      box-shadow: 0 4px 10px rgba(139, 233, 253, 0.3);
+      transition: transform 0.2s ease;
+    }
+    .hunter-demo-btn:active {
+      transform: scale(0.95);
+    }
+
+    /* Section 2: Controls Visualizer (Icon & Button) */
+    .controls-section {
+      background: var(--bg-card);
+      border: 3px solid var(--pastel-purple);
+      border-radius: 26px;
+      padding: 28px 24px;
+      box-shadow: 0 10px 25px rgba(0, 0, 0, 0.4);
+    }
+
+    /* Tab Switcher */
+    .tab-header {
+      display: flex;
+      justify-content: center;
+      gap: 12px;
+      margin-bottom: 24px;
+    }
+
+    .tab-btn {
+      background: rgba(255, 255, 255, 0.1);
+      border: 2px solid rgba(255, 255, 255, 0.2);
+      color: #ccc;
+      font-family: var(--font-rounded);
+      font-size: 1.2rem;
+      padding: 8px 22px;
+      border-radius: 20px;
+      cursor: pointer;
+      transition: all 0.2s ease;
+    }
+    .tab-btn.active {
+      background: linear-gradient(135deg, var(--pastel-purple), var(--pastel-pink));
+      color: white;
+      border-color: white;
+      box-shadow: 0 4px 15px rgba(189, 147, 249, 0.4);
+      font-size: 1.25rem;
+    }
+
+    .controls-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 18px;
+    }
+
+    .control-card {
+      background: rgba(20, 10, 35, 0.7);
+      border: 2px solid rgba(255, 255, 255, 0.12);
+      border-radius: 20px;
+      padding: 18px;
+      display: flex;
+      align-items: center;
+      gap: 18px;
+      transition: transform 0.2s ease, border-color 0.2s ease;
+    }
+    .control-card:hover {
+      transform: scale(1.02);
+      border-color: var(--pastel-yellow);
+    }
+
+    .control-graphic-box {
+      width: 90px;
+      height: 90px;
+      background: rgba(255, 255, 255, 0.05);
+      border-radius: 18px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      border: 2px solid rgba(255, 255, 255, 0.1);
+      position: relative;
+    }
+
+    .control-info {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .control-title {
+      font-size: 1.35rem;
+      color: var(--pastel-yellow);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .control-desc {
+      font-size: 1.05rem;
+      color: #e0e0e0;
+      line-height: 1.35;
+    }
+
+    /* Joystick Graphic */
+    .joystick-graphic {
+      width: 54px;
+      height: 54px;
+      border-radius: 50%;
+      border: 3px solid var(--pastel-cyan);
+      background: rgba(139, 233, 253, 0.15);
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .joystick-knob {
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      background: var(--pastel-cyan);
+      box-shadow: 0 0 10px var(--pastel-cyan);
+      animation: joystickMove 2s ease-in-out infinite;
+    }
+    @keyframes joystickMove {
+      0%, 100% { transform: translate(0, 0); }
+      25% { transform: translate(6px, -6px); }
+      50% { transform: translate(-6px, 6px); }
+      75% { transform: translate(0, -8px); }
+    }
+
+    /* WASD Keyboard Graphic */
+    .wasd-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 22px);
+      gap: 3px;
+    }
+    .keycap {
+      background: linear-gradient(180deg, #444, #222);
+      border: 1px solid #777;
+      border-radius: 4px;
+      color: white;
+      font-family: monospace;
+      font-size: 11px;
+      font-weight: bold;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      height: 22px;
+      box-shadow: 0 2px 0 #111;
+    }
+    .keycap.active {
+      background: var(--pastel-yellow);
+      color: black;
+      border-color: white;
+      box-shadow: 0 0 6px var(--pastel-yellow);
+    }
+    .keycap.empty { visibility: hidden; }
+
+    /* Touch Drag Graphic */
+    .touch-drag-graphic {
+      width: 50px;
+      height: 50px;
+      position: relative;
+    }
+    .touch-hand {
+      font-size: 2rem;
+      animation: swipeHand 2s ease-in-out infinite;
+    }
+    @keyframes swipeHand {
+      0%, 100% { transform: translate(-8px, 4px) rotate(-10deg); }
+      50% { transform: translate(10px, -6px) rotate(10deg); }
+    }
+
+    /* Interactive Taunt Button Graphic */
+    .btn-taunt-interactive {
+      background: linear-gradient(135deg, #ff79c6, #ff92d0);
+      border: 3px solid white;
+      border-radius: 50%;
+      width: 60px;
+      height: 60px;
+      font-size: 1.8rem;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      box-shadow: 0 4px 15px rgba(255, 121, 198, 0.5);
+      animation: bounceBtn 1.5s infinite alternate;
+      transition: transform 0.1s ease;
+    }
+    .btn-taunt-interactive:active {
+      transform: scale(0.9);
+    }
+    @keyframes bounceBtn {
+      0% { transform: translateY(0); }
+      100% { transform: translateY(-6px); }
+    }
+
+    /* Color Morph Palette Button Graphic */
+    .btn-palette-interactive {
+      background: linear-gradient(135deg, #8be9fd, #bd93f9, #ff79c6);
+      border: 3px solid white;
+      border-radius: 50%;
+      width: 60px;
+      height: 60px;
+      font-size: 1.7rem;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      box-shadow: 0 4px 15px rgba(189, 147, 249, 0.5);
+      transition: transform 0.3s ease;
+    }
+    .btn-palette-interactive:hover {
+      transform: rotate(45deg) scale(1.1);
+    }
+
+    /* Section 3: Tips Box (2줄 요약) */
+    .tips-section {
+      background: linear-gradient(135deg, rgba(255, 184, 108, 0.15), rgba(241, 250, 140, 0.15));
+      border: 3px solid var(--pastel-yellow);
+      border-radius: 26px;
+      padding: 24px 22px;
+      box-shadow: 0 10px 25px rgba(241, 250, 140, 0.15);
+    }
+
+    .tips-header {
+      font-size: 1.7rem;
+      color: var(--pastel-yellow);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 18px;
+    }
+
+    .tips-grid {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .tip-box {
+      background: rgba(15, 8, 30, 0.7);
+      border-radius: 18px;
+      padding: 16px 20px;
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      border-left: 6px solid var(--pastel-pink);
+      box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+    }
+    .tip-box.ghost-tip {
+      border-left-color: var(--pastel-cyan);
+    }
+
+    .tip-bulb-icon {
+      font-size: 2.2rem;
+      flex-shrink: 0;
+      animation: glowBulb 2s infinite alternate;
+    }
+    @keyframes glowBulb {
+      0% { filter: drop-shadow(0 0 2px var(--pastel-yellow)); }
+      100% { filter: drop-shadow(0 0 10px var(--pastel-yellow)); }
+    }
+
+    .tip-text-content {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .tip-main-text {
+      font-size: 1.3rem;
+      color: var(--text-white);
+      line-height: 1.35;
+    }
+
+    .tip-sub-text {
+      font-size: 1.05rem;
+      color: #bdc3c7;
+    }
+
+    /* Bottom Action Bar */
+    .bottom-action-bar {
+      display: flex;
+      justify-content: center;
+      margin-top: 10px;
+    }
+
+    .btn-start-game-big {
+      background: linear-gradient(135deg, #ff79c6 0%, #bd93f9 50%, #8be9fd 100%);
+      color: #190f2a;
+      font-family: var(--font-rounded);
+      font-size: 1.8rem;
+      padding: 16px 42px;
+      border-radius: 36px;
+      text-decoration: none;
+      font-weight: bold;
+      border: 4px solid white;
+      box-shadow: 0 10px 30px rgba(255, 121, 198, 0.5);
+      transition: all 0.25 ease;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      animation: pulseStartBtn 2s infinite alternate;
+    }
+    .btn-start-game-big:hover {
+      transform: scale(1.08) translateY(-4px);
+      box-shadow: 0 15px 40px rgba(255, 121, 198, 0.7);
+    }
+    @keyframes pulseStartBtn {
+      0% { transform: scale(1); }
+      100% { transform: scale(1.03); }
+    }
+
+    /* Floating Toast Bubble for sound / interactive demo */
+    .toast-bubble {
+      position: fixed;
+      bottom: 30px;
+      left: 50%;
+      transform: translateX(-50%) translateY(100px);
+      background: linear-gradient(135deg, var(--pastel-pink), var(--pastel-purple));
+      color: white;
+      font-size: 1.4rem;
+      padding: 12px 28px;
+      border-radius: 30px;
+      border: 3px solid white;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+      pointer-events: none;
+      opacity: 0;
+      transition: all 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+      z-index: 999;
+    }
+    .toast-bubble.show {
+      transform: translateX(-50%) translateY(0);
+      opacity: 1;
+    }
+
+    /* Laser beam effect line */
+    .laser-beam {
+      position: fixed;
+      height: 6px;
+      background: linear-gradient(90deg, #ff5555, #f1fa8c, #50fa7b);
+      box-shadow: 0 0 12px #ff5555, 0 0 24px #50fa7b;
+      z-index: 1000;
+      pointer-events: none;
+      border-radius: 3px;
+      opacity: 0;
+      transition: opacity 0.2s ease;
+    }
+
+    /* Responsive adjustments */
+    @media (max-width: 768px) {
+      .role-cards-grid {
+        grid-template-columns: 1fr;
+      }
+      .controls-grid {
+        grid-template-columns: 1fr;
+      }
+      .main-title {
+        font-size: 2.1rem;
+      }
+      .sub-title {
+        font-size: 1.15rem;
+      }
+      .btn-play-header {
+        position: static;
+        margin-top: 15px;
+        display: inline-flex;
+        justify-content: center;
+      }
+      .btn-start-game-big {
+        font-size: 1.4rem;
+        padding: 14px 28px;
+      }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Floating Stars Background -->
+  <div class="bg-stars" id="stars-container"></div>
+
+  <div class="guide-container">
+    
+    <!-- Hero Header Banner -->
+    <header class="hero-header">
+      <img src="banner.png" alt="SPACESHIP CHAMELEON Guide Banner" class="hero-banner-img">
+      <div>
+        <span class="title-badge">🚀 초등학생 눈높이 초간단 가이드</span>
+        <h1 class="main-title">SPACESHIP CHAMELEON</h1>
+        <p class="sub-title">우주선 속에서 펼쳐지는 흥미진진 숨바꼭질 대작전! 🌌</p>
+      </div>
+      <a href="index.html" class="btn-play-header">🎮 게임 플레이 🚀</a>
+    </header>
+
+    <!-- SECTION 1: 역할 중심 카드 레이아웃 (Card UI) -->
+    <section>
+      <h2 class="section-title"><span>1</span> 🎭 너의 역할은 무엇일까? (역할 카드)</h2>
+      
+      <div class="role-cards-grid">
+        
+        <!-- Chameleon Card -->
+        <div class="role-card chameleon">
+          <div class="card-header-badge">🦎 카멜레온 팀 (숨는 사람)</div>
+          
+          <div class="card-avatar-box">
+            <!-- Animated SVG Chameleon Avatar -->
+            <svg id="chameleon-svg" class="chameleon-svg-icon" viewBox="0 0 100 100">
+              <path id="chameleon-body" d="M20,60 Q20,30 50,30 Q80,30 85,55 Q88,70 70,75 Q50,80 30,75 Z" fill="#50fa7b" />
+              <!-- Eye -->
+              <circle cx="68" cy="42" r="10" fill="white" />
+              <circle id="chameleon-pupil" cx="70" cy="42" r="4" fill="#190f2a" />
+              <!-- Curled Tail -->
+              <path d="M22,65 Q10,65 10,75 Q10,85 20,85 Q26,85 24,78" fill="none" stroke="#50fa7b" stroke-width="6" stroke-linecap="round" id="chameleon-tail" />
+              <!-- Cute Smile -->
+              <path d="M72,55 Q78,58 75,62" fill="none" stroke="#190f2a" stroke-width="2.5" stroke-linecap="round" />
+            </svg>
+          </div>
+
+          <div class="card-goal-box">
+            <div class="card-goal-title">🎯 목표: 숨기!</div>
+            <div class="card-goal-desc">헌터의 눈을 피해 주변 색으로 변신하고 끝까지 살아남으세요!</div>
+          </div>
+
+          <ul class="feature-list">
+            <li class="feature-item">
+              <span class="feature-icon">🎨</span>
+              <span><strong>주변색 위장:</strong> 주변 물체나 바닥 색깔과 똑같이 변신해요.</span>
+            </li>
+            <li class="feature-item">
+              <span class="feature-icon">🤪</span>
+              <span><strong>도발하기:</strong> 헌터 뒤에서 슥~ 메롱하고 놀려줄 수 있어요!</span>
+            </li>
+            <li class="feature-item">
+              <span class="feature-icon">⏱️</span>
+              <span><strong>시간 내 생존:</strong> 제한 시간이 끝날 때까지 안 들키면 승리!</span>
+            </li>
+          </ul>
+
+          <!-- Interactive Color Change Swatches Demo -->
+          <div class="chameleon-demo-controls">
+            <div class="chameleon-demo-title">✨ 눌러서 변신 색상을 체험해보세요!</div>
+            <div class="color-swatch-group">
+              <div class="color-swatch-btn" style="background: #50fa7b;" onclick="changeChameleonColor('#50fa7b', '초록 카멜레온')"></div>
+              <div class="color-swatch-btn" style="background: #ff79c6;" onclick="changeChameleonColor('#ff79c6', '핑크 카멜레온')"></div>
+              <div class="color-swatch-btn" style="background: #8be9fd;" onclick="changeChameleonColor('#8be9fd', '시안 카멜레온')"></div>
+              <div class="color-swatch-btn" style="background: #f1fa8c;" onclick="changeChameleonColor('#f1fa8c', '노랑 카멜레온')"></div>
+              <div class="color-swatch-btn" style="background: #bd93f9;" onclick="changeChameleonColor('#bd93f9', '보라 카멜레온')"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Hunter Card -->
+        <div class="role-card hunter">
+          <div class="card-header-badge">🔫 헌터 팀 (찾는 사람)</div>
+
+          <div class="card-avatar-box">
+            <!-- Animated SVG Hunter Avatar -->
+            <svg class="hunter-svg-icon" viewBox="0 0 100 100">
+              <!-- Space Helmet Head -->
+              <circle cx="50" cy="45" r="28" fill="#8be9fd" opacity="0.3" stroke="#8be9fd" stroke-width="3" />
+              <circle cx="50" cy="45" r="22" fill="#2d1a52" />
+              <!-- Eyes inside visor -->
+              <circle cx="42" cy="45" r="4" fill="#f1fa8c" />
+              <circle cx="58" cy="45" r="4" fill="#f1fa8c" />
+              <!-- Magnifying Glass -->
+              <circle cx="32" cy="62" r="12" fill="none" stroke="#f1fa8c" stroke-width="4" />
+              <line x1="24" y1="70" x2="14" y2="80" stroke="#f1fa8c" stroke-width="5" stroke-linecap="round" />
+              <!-- Laser Gun -->
+              <rect x="62" y="58" width="22" height="10" rx="3" fill="#ff79c6" />
+              <rect x="78" y="61" width="8" height="4" fill="#f1fa8c" />
+              <rect x="66" y="68" width="6" height="10" rx="2" fill="#bd93f9" />
+            </svg>
+          </div>
+
+          <div class="card-goal-box">
+            <div class="card-goal-title">🔍 목표: 찾기!</div>
+            <div class="card-goal-desc">수상하게 움직이거나 이상한 위치에 있는 카멜레온을 찾아 레이저를 쏘세요!</div>
+          </div>
+
+          <ul class="feature-list">
+            <li class="feature-item">
+              <span class="feature-icon">🔍</span>
+              <span><strong>의심스러운 물체 찾기:</strong> 살짝 움직이거나 위치가 이상하면 수색!</span>
+            </li>
+            <li class="feature-item">
+              <span class="feature-icon">🔫</span>
+              <span><strong>레이저 발사:</strong> 헌터 총으로 조준하고 카멜레온을 맞추세요!</span>
+            </li>
+            <li class="feature-item">
+              <span class="feature-icon">🔊</span>
+              <span><strong>소리 듣기:</strong> 🤪 메롱 소리가 나면 그 주변에 카멜레온이 있어요!</span>
+            </li>
+          </ul>
+
+          <!-- Interactive Hunter Laser Demo -->
+          <div class="hunter-demo-controls">
+            <button class="hunter-demo-btn" onclick="fireHunterLaserDemo(event)">⚡ 레이저 발사 체험하기! 🔫</button>
+          </div>
+        </div>
+
+      </div>
+    </section>
+
+    <!-- SECTION 2: 조작법 시각화 (Icon & Button) -->
+    <section class="controls-section">
+      <h2 class="section-title"><span>2</span> 🎮 모바일 / PC 초간단 조작법</h2>
+
+      <!-- Tab Switcher -->
+      <div class="tab-header">
+        <button class="tab-btn active" id="tab-btn-mobile" onclick="switchControlTab('mobile')">📱 모바일 / 태블릿</button>
+        <button class="tab-btn" id="tab-btn-pc" onclick="switchControlTab('pc')">💻 컴퓨터 (PC)</button>
+      </div>
+
+      <div class="controls-grid" id="controls-grid-container">
+        
+        <!-- 1. 移動 (Move) -->
+        <div class="control-card">
+          <div class="control-graphic-box" id="graphic-move">
+            <!-- Mobile Joystick Graphic (Default) -->
+            <div class="joystick-graphic">
+              <div class="joystick-knob"></div>
+            </div>
+          </div>
+          <div class="control-info">
+            <div class="control-title">🕹️ [이동]</div>
+            <div class="control-desc" id="desc-move">화면 좌측 가상 조이스틱을 원하는 방향으로 미세요!</div>
+          </div>
+        </div>
+
+        <!-- 2. 視點變更 (View Angle) -->
+        <div class="control-card">
+          <div class="control-graphic-box" id="graphic-view">
+            <div class="touch-drag-graphic">
+              <div class="touch-hand">👆</div>
+            </div>
+          </div>
+          <div class="control-info">
+            <div class="control-title">👁️ [시점 변경]</div>
+            <div class="control-desc" id="desc-view">화면 우측 빈 곳을 드래그하여 주변 360도를 둘러봐요!</div>
+          </div>
+        </div>
+
+        <!-- 3. 挑發 (Taunt) -->
+        <div class="control-card">
+          <div class="control-graphic-box">
+            <button class="btn-taunt-interactive" onclick="triggerTauntInteractive(event)">🤪</button>
+          </div>
+          <div class="control-info">
+            <div class="control-title">🤪 [도발하기] <span style="font-size:0.85rem; color:var(--pastel-pink);">(눌러봐!)</span></div>
+            <div class="control-desc">"헌터 놀리기!" 메롱 버튼을 누르면 헌터에게 놀리는 소리가 들려요!</div>
+          </div>
+        </div>
+
+        <!-- 4. 變身 (Color Morph) -->
+        <div class="control-card">
+          <div class="control-graphic-box">
+            <button class="btn-palette-interactive" onclick="triggerPaletteInteractive(event)">🎨</button>
+          </div>
+          <div class="control-info">
+            <div class="control-title">🎨 [컬러 변신] <span style="font-size:0.85rem; color:var(--pastel-cyan);">(눌러봐!)</span></div>
+            <div class="control-desc">색상 팔레트 버튼으로 딛고 서있는 주변 지형 색으로 순간 변신!</div>
+          </div>
+        </div>
+
+      </div>
+    </section>
+
+    <!-- SECTION 3: 핵심 꿀팁 2줄 요약 -->
+    <section class="tips-section">
+      <h2 class="tips-header">💡 핵심 꿀팁 2줄 요약! (선배들의 비법)</h2>
+      
+      <div class="tips-grid">
+        <!-- Tip 1 -->
+        <div class="tip-box">
+          <div class="tip-bulb-icon">💡</div>
+          <div class="tip-text-content">
+            <div class="tip-main-text">"도발 버튼(🤪)을 누르면 헌터에게만 메롱 소리가 들려요!"</div>
+            <div class="tip-sub-text">👉 헌터가 멀리 있을 때 메롱 소리로 도발해서 어리둥절하게 만들어 보세요!</div>
+          </div>
+        </div>
+
+        <!-- Tip 2 -->
+        <div class="tip-box ghost-tip">
+          <div class="tip-bulb-icon">👻</div>
+          <div class="tip-text-content">
+            <div class="tip-main-text">"헌터한테 맞아 아웃되어도 귀여운 유령이 되어 친구들을 관전할 수 있어요!"</div>
+            <div class="tip-sub-text">👉 아웃되어도 게임 종료까지 멈추지 말고, 유령 시점으로 친구들의 숨은 장소를 관전하세요!</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Bottom Action Bar -->
+    <div class="bottom-action-bar">
+      <a href="index.html" class="btn-start-game-big">
+        <span>🎮</span>
+        <span>지금 우주선 숨바꼭질 시작하기!</span>
+        <span>🚀</span>
+      </a>
+    </div>
+
+  </div>
+
+  <!-- Interactive Toast Speech Bubble -->
+  <div id="toast-bubble" class="toast-bubble">메롱~ 🤪!</div>
+
+  <!-- Laser Beam Element -->
+  <div id="laser-beam" class="laser-beam"></div>
+
+  <script>
+    // 1. Generate Floating Stars
+    const starsContainer = document.getElementById('stars-container');
+    for (let i = 0; i < 40; i++) {
+      const star = document.createElement('div');
+      star.className = 'star';
+      const size = Math.random() * 4 + 2;
+      star.style.width = size + 'px';
+      star.style.height = size + 'px';
+      star.style.left = Math.random() * 100 + '%';
+      star.style.top = Math.random() * 100 + '%';
+      star.style.animationDelay = (Math.random() * 4) + 's';
+      starsContainer.appendChild(star);
+    }
+
+    // Web Audio Synthesizer for cute sound effects
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    let audioCtx = null;
+
+    function initAudio() {
+      if (!audioCtx) {
+        audioCtx = new AudioCtx();
+      }
+    }
+
+    // Play Bouncy Taunt Sound
+    function playTauntSound() {
+      try {
+        initAudio();
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+
+        const now = audioCtx.currentTime;
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+
+        osc.type = 'sine';
+        // Pitch drop sequence (Cute Boing/Taunt sound)
+        osc.frequency.setValueAtTime(600, now);
+        osc.frequency.exponentialRampToValueAtTime(300, now + 0.15);
+        osc.frequency.setValueAtTime(800, now + 0.16);
+        osc.frequency.exponentialRampToValueAtTime(400, now + 0.35);
+
+        gain.gain.setValueAtTime(0.3, now);
+        gain.gain.exponentialRampToValueAtTime(0.01, now + 0.4);
+
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+
+        osc.start(now);
+        osc.stop(now + 0.4);
+      } catch (e) {
+        console.log("Audio not allowed yet");
+      }
+    }
+
+    // Play Laser Sound
+    function playLaserSound() {
+      try {
+        initAudio();
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+
+        const now = audioCtx.currentTime;
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(1200, now);
+        osc.frequency.exponentialRampToValueAtTime(100, now + 0.2);
+
+        gain.gain.setValueAtTime(0.25, now);
+        gain.gain.exponentialRampToValueAtTime(0.01, now + 0.2);
+
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+
+        osc.start(now);
+        osc.stop(now + 0.2);
+      } catch (e) {
+        console.log("Audio error");
+      }
+    }
+
+    // Toast Speech Bubble Handler
+    function showToast(message) {
+      const toast = document.getElementById('toast-bubble');
+      toast.textContent = message;
+      toast.classList.add('show');
+      setTimeout(() => {
+        toast.classList.remove('show');
+      }, 1800);
+    }
+
+    // Chameleon Color Switcher Demo
+    function changeChameleonColor(color, name) {
+      const body = document.getElementById('chameleon-body');
+      const tail = document.getElementById('chameleon-tail');
+      if (body) body.setAttribute('fill', color);
+      if (tail) tail.setAttribute('stroke', color);
+      
+      playTauntSound();
+      showToast(`✨ 변신 완료! [${name}]가 되었어요!`);
+    }
+
+    // Hunter Laser Shot Demo
+    function fireHunterLaserDemo(e) {
+      playLaserSound();
+      showToast("🔫 탕! 레이저가 발사되었어요!");
+
+      // Visual Laser Beam Line across screen
+      const beam = document.getElementById('laser-beam');
+      const rect = e.target.getBoundingClientRect();
+      const startX = rect.left + rect.width / 2;
+      const startY = rect.top + rect.height / 2;
+
+      beam.style.top = startY + 'px';
+      beam.style.left = startX + 'px';
+      beam.style.width = '300px';
+      beam.style.transform = 'rotate(-15deg)';
+      beam.style.opacity = '1';
+
+      setTimeout(() => {
+        beam.style.opacity = '0';
+      }, 250);
+    }
+
+    // Interactive Taunt Button Click
+    function triggerTauntInteractive(e) {
+      playTauntSound();
+      showToast("🤪 헌터야 메롱 메롱~ 😜!");
+    }
+
+    // Interactive Palette Button Click
+    function triggerPaletteInteractive(e) {
+      const colors = ['#ff79c6', '#8be9fd', '#50fa7b', '#f1fa8c', '#bd93f9'];
+      const randomColor = colors[Math.floor(Math.random() * colors.length)];
+      changeChameleonColor(randomColor, '알록달록 변신');
+    }
+
+    // Switch Control Layout Tab (Mobile vs PC)
+    function switchControlTab(mode) {
+      const btnMobile = document.getElementById('tab-btn-mobile');
+      const btnPc = document.getElementById('tab-btn-pc');
+      const graphicMove = document.getElementById('graphic-move');
+      const graphicView = document.getElementById('graphic-view');
+      const descMove = document.getElementById('desc-move');
+      const descView = document.getElementById('desc-view');
+
+      if (mode === 'mobile') {
+        btnMobile.classList.add('active');
+        btnPc.classList.remove('active');
+
+        // Joystick Graphic
+        graphicMove.innerHTML = `
+          <div class="joystick-graphic">
+            <div class="joystick-knob"></div>
+          </div>
+        `;
+        descMove.textContent = "화면 좌측 가상 조이스틱을 원하는 방향으로 미세요!";
+
+        // Swipe Graphic
+        graphicView.innerHTML = `
+          <div class="touch-drag-graphic">
+            <div class="touch-hand">👆</div>
+          </div>
+        `;
+        descView.textContent = "화면 우측 빈 곳을 드래그하여 주변 360도를 둘러봐요!";
+      } else {
+        btnPc.classList.add('active');
+        btnMobile.classList.remove('active');
+
+        // WASD Keyboard Graphic
+        graphicMove.innerHTML = `
+          <div class="wasd-grid">
+            <div class="keycap empty"></div>
+            <div class="keycap active">W</div>
+            <div class="keycap empty"></div>
+            <div class="keycap active">A</div>
+            <div class="keycap active">S</div>
+            <div class="keycap active">D</div>
+          </div>
+        `;
+        descMove.textContent = "키보드의 W, A, S, D 키를 눌러 캐릭터를 이동하세요!";
+
+        // Mouse Drag Graphic
+        graphicView.innerHTML = `
+          <div style="font-size: 2rem; color: var(--pastel-cyan);">🖱️</div>
+        `;
+        descView.textContent = "마우스를 좌우상하로 움직여 주변 시점을 360도 변경해요!";
+      }
+    }
+  </script>
+</body>
+</html>

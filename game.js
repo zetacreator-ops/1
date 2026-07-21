@@ -49,6 +49,19 @@ let gravityPads = [];
 let exposedWires = []; 
 let vents = []; 
 
+// All Jump Pad (Bounce Pad) locations across Central Lobby, Rooms, and Corner High-Structure Zones
+const bouncePadLocations = [
+  { x: 0, z: -7.2 },       // Central Lobby South
+  { x: 0, z: 7.2 },        // Central Lobby North
+  { x: -24.0, z: 24.0 },   // Room A (NW Bed/Desk Room)
+  { x: 24.0, z: -24.0 },   // Room B (NE Lab Specimen Room)
+  { x: 24.0, z: 24.0 },    // Room C (SE Lounge Rest Room)
+  { x: -16.0, z: -20.0 },  // NW Zone (Giant Donut / Hydroponic area)
+  { x: 18.0, z: -12.0 },   // NE Zone (Lego Castle / Platform area)
+  { x: 16.0, z: 14.0 },    // SE Zone (Ice Cream Tower / Platform area)
+  { x: -16.0, z: 10.0 }    // SW Zone (Giant Duck / Platform area)
+];
+
 // Interactive landmark items for animations
 let reactorCoreMesh;
 let hologramScreenMesh;
@@ -2076,7 +2089,7 @@ function createSpaceshipEnvironment() {
   towerGroup.add(railingGroup);
   scene.add(towerGroup);
 
-  // 11. Bounce Pad (South Pad: z = -7.2, North Pad: z = 7.2 대칭 배치)
+  // 11. Bounce Pad (Central Lobby & Room High-Jump Pads)
   const padGroup = new THREE.Group();
   padGroup.name = 'bounce_pad';
 
@@ -2086,18 +2099,6 @@ function createSpaceshipEnvironment() {
     roughness: 0.5,
     metalness: 0.7
   });
-  
-  // South Base
-  const padBaseS = new THREE.Mesh(padBaseGeo, padBaseMat);
-  padBaseS.position.set(0, 0.04, -7.2);
-  padBaseS.receiveShadow = true;
-  padGroup.add(padBaseS);
-
-  // North Base (Symmetric)
-  const padBaseN = new THREE.Mesh(padBaseGeo, padBaseMat);
-  padBaseN.position.set(0, 0.04, 7.2);
-  padBaseN.receiveShadow = true;
-  padGroup.add(padBaseN);
 
   const padCoreGeo = new THREE.CylinderGeometry(0.8, 0.8, 0.04, 16);
   const padCoreMat = new THREE.MeshBasicMaterial({
@@ -2105,16 +2106,6 @@ function createSpaceshipEnvironment() {
     transparent: true,
     opacity: 0.85
   });
-  
-  // South Core
-  const padCoreS = new THREE.Mesh(padCoreGeo, padCoreMat);
-  padCoreS.position.set(0, 0.08, -7.2);
-  padGroup.add(padCoreS);
-
-  // North Core (Symmetric)
-  const padCoreN = new THREE.Mesh(padCoreGeo, padCoreMat);
-  padCoreN.position.set(0, 0.08, 7.2);
-  padGroup.add(padCoreN);
 
   const padRingGeo = new THREE.TorusGeometry(0.8, 0.04, 8, 24);
   const padRingMat = new THREE.MeshBasicMaterial({
@@ -2122,18 +2113,25 @@ function createSpaceshipEnvironment() {
     transparent: true,
     opacity: 0.9
   });
-  
-  // South Ring
-  const padRingS = new THREE.Mesh(padRingGeo, padRingMat);
-  padRingS.position.set(0, 0.09, -7.2);
-  padRingS.rotation.x = Math.PI / 2;
-  padGroup.add(padRingS);
 
-  // North Ring (Symmetric)
-  const padRingN = new THREE.Mesh(padRingGeo, padRingMat);
-  padRingN.position.set(0, 0.09, 7.2);
-  padRingN.rotation.x = Math.PI / 2;
-  padGroup.add(padRingN);
+  bouncePadLocations.forEach(pad => {
+    // Base
+    const padBase = new THREE.Mesh(padBaseGeo, padBaseMat);
+    padBase.position.set(pad.x, 0.04, pad.z);
+    padBase.receiveShadow = true;
+    padGroup.add(padBase);
+
+    // Glowing Core
+    const padCore = new THREE.Mesh(padCoreGeo, padCoreMat);
+    padCore.position.set(pad.x, 0.08, pad.z);
+    padGroup.add(padCore);
+
+    // Neon Ring
+    const padRing = new THREE.Mesh(padRingGeo, padRingMat);
+    padRing.position.set(pad.x, 0.09, pad.z);
+    padRing.rotation.x = Math.PI / 2;
+    padGroup.add(padRing);
+  });
 
   scene.add(padGroup);
 }
@@ -5526,20 +5524,15 @@ function fixedUpdate(fixedDt) {
     isDescending = false;
   }
 
-  // --- 헌터 하이 점프 패드 물리 처리 (Hunter Bounce Pad Physics) ---
-  if (myRole === 'HUNTER' && !isDead) {
-    const pads = [
-      { x: 0, z: -7.2 },
-      { x: 0, z: 7.2 }
-    ];
-    
-    pads.forEach(pad => {
+  // --- 점프 패드 물리 처리 (Bounce Pad Physics - Room & Hall Launch Pads) ---
+  if (!isDead && !isFreeCam) {
+    bouncePadLocations.forEach(pad => {
       const dx = physicsPos.x - pad.x;
       const dz = physicsPos.z - pad.z;
       const dist2D = Math.sqrt(dx * dx + dz * dz);
       
-      if (dist2D < 0.9 && physicsPos.y <= 0.15) {
-        velocityY = 17.2; 
+      if (dist2D < 1.1 && physicsPos.y <= 0.25) {
+        velocityY = 18.0; 
         isGrounded = false;
         
         createExplosion(new THREE.Vector3(pad.x, 0.1, pad.z), 0xffea00, 20);
