@@ -53,6 +53,7 @@ let vents = [];
 const bouncePadLocations = [
   { x: 0, z: -7.2 },       // Central Lobby South
   { x: 0, z: 7.2 },        // Central Lobby North
+  { x: -13.0, z: -23.0 },  // Giant Donut Center Hole Jump Pad (Escape Launch Pad)
   { x: -24.0, z: 24.0 },   // Room A (NW Bed/Desk Room)
   { x: 24.0, z: -24.0 },   // Room B (NE Lab Specimen Room)
   { x: 24.0, z: 24.0 },    // Room C (SE Lounge Rest Room)
